@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.2
+
+- Prevent automatic import from re-adding MovieClaw playback sent through Trakt's explicit history endpoint. Resolve successful sends to their unique Trakt history IDs, including interrupted deliveries, while preserving independent rewatches and ambiguous matches.
+
 ## 0.5.1
 
 - Show Trakt imports and manual history transfers in the activity feed, with direction and both watch and import timestamps. Recent inbound records have a separate retention budget.

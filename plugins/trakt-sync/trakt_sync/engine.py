@@ -149,6 +149,77 @@ class Engine(ActivityLog, Recovery):
                 return True
         return False
 
+    def explicit_history_keys(self, account, item, watched_at):
+        owners = dict.fromkeys([account.get("user_uuid"), account["generation"]])
+        minute = trakt_minute(watched_at)
+        return [
+            key
+            for owner in owners
+            if owner
+            for key in self.unwatch_keys(
+                item, prefix="explicit_" + self.scrobble_key(owner, minute)
+            )
+        ]
+
+    async def save_explicit_receipt(self, member, account, item, watched_at, receipt):
+        for key in self.explicit_history_keys(account, item, watched_at):
+            await self.set(member, key, receipt)
+
+    async def remember_explicit_history(self, member, account, item, watched_at, result):
+        kind = "movies" if "movie" in item else "episodes"
+        added = result.get("added")
+        if not isinstance(added, dict) or type(added.get(kind)) is not int or added[kind] != 1:
+            return
+        # Trakt acknowledges adding one record without returning its history ID.
+        # Resolve as soon as possible, before a later delete or backdated watch can
+        # change which records occupy this minute.
+        receipt = {"item": item, "expires_at": self.clock() + 3600}
+        await self.save_explicit_receipt(member, account, item, watched_at, receipt)
+        try:
+            found, remote_id = await self.find_delivered_history(
+                member, account, {"item": item, "occurred_at": watched_at}, proof_action="watch"
+            )
+        except TraktError:
+            # This read cannot turn a successful write into a retryable write.
+            return
+        if found:
+            await self.finish_explicit_receipt(member, account, watched_at, receipt, remote_id)
+
+    async def finish_explicit_receipt(self, member, account, watched_at, receipt, remote_id):
+        item = receipt["item"]
+        if remote_id is not None:
+            await self.remember_outbound_history(member, account, remote_id, item)
+        # Freeze ambiguity too. Deleting one of several records cannot establish ownership.
+        await self.save_explicit_receipt(
+            member, account, item, watched_at, {"item": item, "remote_id": remote_id}
+        )
+
+    async def resolve_explicit_history(self, member, account, remote_id, item, watched_at):
+        for key in self.explicit_history_keys(account, item, watched_at):
+            receipt = await self.get(member, key)
+            if not receipt or not matches(item, receipt["item"]):
+                continue
+            if "remote_id" in receipt:
+                return receipt["remote_id"] == remote_id
+            if receipt.get("expires_at", 0) <= self.clock():
+                continue
+            found, confirmed_id = await self.find_delivered_history(
+                member,
+                account,
+                {"item": receipt["item"], "occurred_at": watched_at},
+                proof_action="watch",
+            )
+            if not found or confirmed_id not in (None, remote_id):
+                # The history view can lag the import scan or change between reads.
+                raise TraktError(502)
+            await self.finish_explicit_receipt(member, account, watched_at, receipt, confirmed_id)
+            return confirmed_id == remote_id
+        return None
+
+    async def remember_outbound_history(self, member, account, remote_id, item):
+        owner = account.get("user_uuid") or account["generation"]
+        await self.set(member, self.scrobble_key(owner, remote_id), item)
+
     async def source_delivery(self, member, generation, item, source_ids, *, details=False):
         selected = None
         for source_id in self.source_ids(source_ids):
@@ -998,7 +1069,7 @@ class Engine(ActivityLog, Recovery):
         found, _ = await self.find_delivered_history(member, account, job)
         return found
 
-    async def find_delivered_history(self, member, account, job):
+    async def find_delivered_history(self, member, account, job, *, proof_action=None):
         when = trakt_minute(job.get("history_at", job["occurred_at"]))
         end = when
         window = job.get("scrobble_window")
@@ -1024,9 +1095,13 @@ class Engine(ActivityLog, Recovery):
                     "page": page,
                 },
             )
+            if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+                raise TraktError(502)
             for row in rows:
+                if proof_action and row.get("action") != proof_action:
+                    continue
                 if matches(job["item"], row) and when <= trakt_minute(row["watched_at"]) <= end:
-                    if not native_window:
+                    if not native_window and not proof_action:
                         return True, None
                     remote_id = row.get("id")
                     if found and (confirmed_id is None or remote_id != confirmed_id):
@@ -1034,7 +1109,11 @@ class Engine(ActivityLog, Recovery):
                         # cannot identify which of several matches was this scrobble.
                         return True, None
                     found = True
-                    if row.get("action") == "scrobble" and type(remote_id) is int and remote_id > 0:
+                    if (
+                        row.get("action") == (proof_action or "scrobble")
+                        and type(remote_id) is int
+                        and remote_id > 0
+                    ):
                         confirmed_id = remote_id
             if not rows or (getattr(rows, "page_count", 0) and page >= rows.page_count):
                 return found, confirmed_id
@@ -1048,6 +1127,32 @@ class Engine(ActivityLog, Recovery):
         await self.save_ledger(member, ledger)
         if not any(j["id"] == job["id"] for j in ledger["queue"]):
             raise DeliveryEvicted
+
+    async def explicit_stop(self, member, account, ledger, job):
+        async def mark_dispatched(dispatched):
+            if dispatched:
+                job["history_dispatch"] = {
+                    "item": copy.deepcopy(job["item"]),
+                    "minute": trakt_minute(job.get("history_at", job["occurred_at"])),
+                }
+            else:
+                job.pop("history_dispatch", None)
+            await self.save_inflight(member, ledger, job)
+
+        try:
+            return await self.authorized(
+                member,
+                account,
+                "POST",
+                job["path"],
+                job["body"],
+                before_send=lambda: mark_dispatched(True),
+                after_rejection=lambda: mark_dispatched(False),
+            )
+        except TraktError as exc:
+            if not exc.uncertain:
+                job.pop("history_dispatch", None)
+            raise
 
     async def native_stop(self, member, account, ledger, job):
         async def after_rejection():
@@ -1346,8 +1451,15 @@ class Engine(ActivityLog, Recovery):
                                 if job.get("export_collision")
                                 else "already_synced"
                             }
+                            if job.get("history_dispatch") == {
+                                "item": job["item"],
+                                "minute": trakt_minute(job.get("history_at", job["occurred_at"])),
+                            }:
+                                _, recovered_id = await self.find_delivered_history(
+                                    member, account, job, proof_action="watch"
+                                )
                             if recovered_id is not None:
-                                result["scrobble_history_id"] = recovered_id
+                                result["history_id"] = recovered_id
                         else:
                             live = self.watching_for(ledger, job["key"])
                             if job.get("clear_watching") and not late and live:
@@ -1377,14 +1489,7 @@ class Engine(ActivityLog, Recovery):
                             job["body"] = history_body(
                                 job["item"], job.get("history_at", job["occurred_at"])
                             )
-                            await self.save_inflight(member, ledger, job)
-                            result = await self.authorized(
-                                member,
-                                account,
-                                "POST",
-                                "/sync/history",
-                                job["body"],
-                            )
+                            result = await self.explicit_stop(member, account, ledger, job)
                     elif finished and job["path"] == "/scrobble/stop":
                         result = await self.native_stop(member, account, ledger, job)
                     elif job["path"] == "/scrobble/start":
@@ -1468,11 +1573,18 @@ class Engine(ActivityLog, Recovery):
                 remote_id = (
                     result.get("id")
                     if job["path"] == "/scrobble/stop" and result.get("action") == "scrobble"
-                    else result.get("scrobble_history_id")
+                    else result.get("history_id")
                 )
                 if type(remote_id) is int and remote_id > 0:
-                    owner = account.get("user_uuid") or account["generation"]
-                    await self.set(member, self.scrobble_key(owner, remote_id), job["item"])
+                    await self.remember_outbound_history(member, account, remote_id, job["item"])
+                elif job["path"] == "/sync/history":
+                    await self.remember_explicit_history(
+                        member,
+                        account,
+                        job["item"],
+                        job.get("history_at", job["occurred_at"]),
+                        result,
+                    )
                 watched_at = job["occurred_at"]
                 if delivered and delivered.get("export"):
                     watched_at = max(watched_at, delivered["export"]["watched_at"], key=timestamp)

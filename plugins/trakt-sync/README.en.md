@@ -6,7 +6,7 @@ Sync movie and episode playback reported by MovieClaw to each connected member's
 
 > The default public Trakt application is maintained by MovieClaw. No Client ID registration or Client Secret is required: sign in to your own Trakt account and approve the device authorization.
 
-> `0.5.1` requires official MovieClaw Server **v0.44.0 or a compatible later release**, including the playback event 1.1 contracts from [upstream #1063](https://github.com/movieclaw/MovieClaw/pull/1063). Marketplace availability follows upstream review and publication.
+> `0.5.2` requires official MovieClaw Server **v0.44.0 or a compatible later release**, including the playback event 1.1 contracts from [upstream #1063](https://github.com/movieclaw/MovieClaw/pull/1063). Marketplace availability follows upstream review and publication.
 
 ## Install and update
 

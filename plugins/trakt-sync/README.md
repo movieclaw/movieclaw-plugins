@@ -6,7 +6,7 @@
 
 > 默认使用 MovieClaw 项目账号维护的 Trakt 公开应用。无需申请 Client ID 或填写 Client Secret；连接时登录你自己的 Trakt 账号并批准授权。
 
-> `0.5.1` 需要正式 MovieClaw Server **v0.44.0 或兼容后续版本**，其中已包含[上游 #1063](https://github.com/movieclaw/MovieClaw/pull/1063) 的播放事件 1.1 契约。插件市场更新由上游审核并发布。
+> `0.5.2` 需要正式 MovieClaw Server **v0.44.0 或兼容后续版本**，其中已包含[上游 #1063](https://github.com/movieclaw/MovieClaw/pull/1063) 的播放事件 1.1 契约。插件市场更新由上游审核并发布。
 
 ## 安装与更新
 
