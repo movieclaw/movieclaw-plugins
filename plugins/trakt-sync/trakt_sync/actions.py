@@ -203,6 +203,14 @@ class Actions:
                     if any(result.get("not_found", {}).values()):
                         raise TraktError(404)
                 if path == "/sync/history":
+                    if not exists:
+                        await self.e.remember_explicit_history(
+                            task["member_id"],
+                            account,
+                            item(row),
+                            row["watched_at"],
+                            result,
+                        )
                     await self.e.remember_watch(
                         task["member_id"],
                         task["generation"],
