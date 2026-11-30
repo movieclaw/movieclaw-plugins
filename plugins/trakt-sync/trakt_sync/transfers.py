@@ -109,7 +109,7 @@ class Transfers:
                 "id": uuid.uuid4().hex,
                 "member_id": member,
                 "direction": direction,
-                "import_schema": 1,
+                "import_schema": 2,
                 "generation": account["generation"],
                 "created_at": iso_time(self.e.clock()),
                 "cutoff": iso_time(self.e.clock()),
@@ -320,8 +320,8 @@ class Transfers:
 
     @staticmethod
     def require_import_schema(task):
-        if task["direction"] == "import" and task.get("import_schema") != 1:
-            raise ValueError("导入任务使用旧版账号去重标识，请取消后重新扫描")
+        if task["direction"] == "import" and task.get("import_schema") != 2:
+            raise ValueError("导入预览由旧版本生成，请取消任务后重新扫描")
 
     async def remote_page(self, task):
         kind, page = task["remote_kind"], task["remote_page"]
@@ -339,6 +339,7 @@ class Transfers:
         plans = []
         if not task.get("import_identity"):
             raise ValueError("导入预览缺少固定账号标识，请取消后重新扫描")
+        account = await self.e.get(task["member_id"], "account")
         for remote in rows:
             movie = kind == "movies"
             ids = remote.get("movie" if movie else "show", {}).get("ids", {})
@@ -371,15 +372,22 @@ class Transfers:
             if unit is None:
                 task["unmatched"] += 1
                 continue
-            if remote.get("id") is None:
-                raise ValueError("Trakt 历史缺少记录 ID，无法安全去重")
+            remote_id, action = remote.get("id"), remote.get("action")
+            if type(remote_id) is not int or not 0 < remote_id < 2**64:
+                raise ValueError("Trakt 历史缺少有效记录 ID，无法安全去重")
+            if await self.e.history_echo(
+                task["member_id"], account, remote_id, item(unit), when, action
+            ):
+                continue
             plans.append(
                 {
                     "media": unit["media"],
                     "season": season,
                     "episode": episode,
                     "watched_at": when,
-                    "source_id": digest([task["import_identity"], remote["id"]]),
+                    "source_id": digest([task["import_identity"], remote_id]),
+                    "remote_id": remote_id,
+                    "remote_action": action,
                     "expected_updated_at": unit["updated_at"],
                     "basis": "trakt",
                 }
@@ -536,6 +544,19 @@ class Transfers:
                 )
             return
         if task["direction"] == "import":
+            member = task["member_id"]
+            account = await self.e.get(member, "account")
+            if await self.e.history_echo(
+                member,
+                account,
+                row["remote_id"],
+                item(row),
+                row["watched_at"],
+                row["remote_action"],
+            ):
+                await self.receipt(task, row, write=True)
+                row.update(state="sent", reason="已确认由 MovieClaw 发出")
+                return
             version = await self.store.get(
                 "version_" + unit_key(row),
                 scope=self.scope(task),
@@ -630,6 +651,14 @@ class Transfers:
                     raise TraktError(502, uncertain=True)
                 if any(result.get("not_found", {}).values()):
                     raise TraktError(422)
+                account = await self.e.get(task["member_id"], "account")
+                await self.e.remember_explicit_history(
+                    task["member_id"],
+                    account,
+                    item(row),
+                    row["watched_at"],
+                    result,
+                )
             await self.store.set(
                 minute_key(row), fingerprint("export", row), scope=self.scope(task)
             )

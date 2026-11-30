@@ -337,7 +337,9 @@ class BackgroundImport:
                         episode,
                         when,
                         remote_id,
-                        row["action"] if row.get("action") in {"scrobble", "watch"} else None,
+                        row["action"]
+                        if row.get("action") in {"scrobble", "watch", "checkin"}
+                        else None,
                     ]
                     record_id = str(record_id)
                     if record_id in pending and pending[record_id] != record:
@@ -375,7 +377,8 @@ class BackgroundImport:
                     if key in versions and versions[key] is False:
                         continue
                     item = identity({"media": unit["media"], "unit": unit})
-                    if await self.e.outbound_scrobble(member, account, remote_id, item):
+                    echo = await self.e.history_echo(member, account, remote_id, item, when, action)
+                    if echo:
                         done.add(remote_id)
                         continue
                     if action == "scrobble" and any(
@@ -388,14 +391,7 @@ class BackgroundImport:
                         # Wait for the outbound receipt before advancing the import checkpoint.
                         conflict = True
                         continue
-                    explicit = None
                     if action == "watch":
-                        explicit = await self.e.resolve_explicit_history(
-                            member, account, remote_id, item, when
-                        )
-                        if explicit:
-                            done.add(remote_id)
-                            continue
                         if any(
                             matches(item, attempt["item"])
                             and trakt_minute(when) == attempt["minute"]
@@ -403,7 +399,7 @@ class BackgroundImport:
                         ):
                             conflict = True
                             continue
-                    if explicit is None and any(
+                    if echo is None and any(
                         w["basis"] in {"playback", "state"}
                         and trakt_minute(when) == trakt_minute(w["watched_at"])
                         for w in unit["watches"]

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.3
+
+- Share confirmed outgoing history IDs with foreground and background imports, retain unresolved acknowledgements across delayed reads, and respect Retry-After without resending a successful write. Preserve independent viewings when a lost response leaves the origin unproven.
+
 ## 0.5.2
 
 - Prevent automatic import from re-adding MovieClaw playback sent through Trakt's explicit history endpoint. Resolve successful sends to their unique Trakt history IDs, including interrupted deliveries, while preserving independent rewatches and ambiguous matches.

@@ -169,21 +169,30 @@ class Engine(ActivityLog, Recovery):
         kind = "movies" if "movie" in item else "episodes"
         added = result.get("added")
         if not isinstance(added, dict) or type(added.get(kind)) is not int or added[kind] != 1:
-            return
+            return 0
         # Trakt acknowledges adding one record without returning its history ID.
         # Resolve as soon as possible, before a later delete or backdated watch can
         # change which records occupy this minute.
-        receipt = {"item": item, "expires_at": self.clock() + 3600}
+        receipt = {"item": item}
         await self.save_explicit_receipt(member, account, item, watched_at, receipt)
         try:
             found, remote_id = await self.find_delivered_history(
                 member, account, {"item": item, "occurred_at": watched_at}, proof_action="watch"
             )
-        except TraktError:
-            # This read cannot turn a successful write into a retryable write.
-            return
+        except TraktError as exc:
+            # A successful write stays complete even if the receipt read is throttled.
+            if exc.status != 429:
+                return 0
+            retry_at = self.clock() + exc.retry_after
+            await self.set(
+                member,
+                "history_receipt_backoff",
+                {"generation": account["generation"], "retry_at": retry_at},
+            )
+            return retry_at
         if found:
             await self.finish_explicit_receipt(member, account, watched_at, receipt, remote_id)
+        return 0
 
     async def finish_explicit_receipt(self, member, account, watched_at, receipt, remote_id):
         item = receipt["item"]
@@ -194,15 +203,26 @@ class Engine(ActivityLog, Recovery):
             member, account, item, watched_at, {"item": item, "remote_id": remote_id}
         )
 
-    async def resolve_explicit_history(self, member, account, remote_id, item, watched_at):
+    async def history_echo(self, member, account, remote_id, item, watched_at, action):
+        if await self.outbound_scrobble(member, account, remote_id, item):
+            return True
+        if action == "checkin":
+            return False
+        if action not in {"watch", "scrobble"}:
+            return None
+        return await self.resolve_explicit_history(
+            member, account, remote_id, item, watched_at, action
+        )
+
+    async def resolve_explicit_history(self, member, account, remote_id, item, watched_at, action):
         for key in self.explicit_history_keys(account, item, watched_at):
             receipt = await self.get(member, key)
             if not receipt or not matches(item, receipt["item"]):
                 continue
             if "remote_id" in receipt:
                 return receipt["remote_id"] == remote_id
-            if receipt.get("expires_at", 0) <= self.clock():
-                continue
+            if action != "watch":
+                return False
             found, confirmed_id = await self.find_delivered_history(
                 member,
                 account,
@@ -219,6 +239,24 @@ class Engine(ActivityLog, Recovery):
     async def remember_outbound_history(self, member, account, remote_id, item):
         owner = account.get("user_uuid") or account["generation"]
         await self.set(member, self.scrobble_key(owner, remote_id), item)
+
+    async def preserve_unconfirmed_history(self, member, account, job):
+        # A match after a lost write response avoids a repeat POST but does not
+        # establish ownership. Preserve those remote views even at the local minute.
+        item = job["item"]
+        minute = trakt_minute(job.get("history_at", job["occurred_at"]))
+        explicit = job.get("history_dispatch")
+        native = job.get("scrobble_window")
+        if explicit == {"item": item, "minute": minute}:
+            start = end = minute
+        elif native and native["item"] == item:
+            start, end = trakt_minute(native["start"]), trakt_minute(native["end"])
+        else:
+            return
+        for candidate in range(start, end + 1, 60):
+            for key in self.explicit_history_keys(account, item, iso_time(candidate)):
+                if not await self.get(member, key):
+                    await self.set(member, key, {"item": item, "remote_id": None})
 
     async def source_delivery(self, member, generation, item, source_ids, *, details=False):
         selected = None
@@ -1036,6 +1074,13 @@ class Engine(ActivityLog, Recovery):
     ):
         # 一次投递可能先查历史再写入；前一步可能已经轮换了单次刷新令牌。
         account = await self.get(member, "account", account)
+        cooldown = await self.get(member, "history_receipt_backoff", {})
+        if (
+            cooldown
+            and cooldown["generation"] == account.get("generation")
+            and cooldown["retry_at"] > self.clock()
+        ):
+            raise TraktError(429, retry_after=cooldown["retry_at"] - self.clock())
         if member in self.rotated:
             account = self.rotated[member]
             await self.set(member, "account", account, secret=True)
@@ -1100,8 +1145,15 @@ class Engine(ActivityLog, Recovery):
             for row in rows:
                 if proof_action and row.get("action") != proof_action:
                     continue
-                if matches(job["item"], row) and when <= trakt_minute(row["watched_at"]) <= end:
-                    if not native_window and not proof_action:
+                if not matches(job["item"], row):
+                    continue
+                watched_at = row.get("watched_at")
+                try:
+                    row_minute = trakt_minute(watched_at)
+                except (AttributeError, TypeError, ValueError):
+                    raise TraktError(502) from None
+                if when <= row_minute <= end:
+                    if not proof_action:
                         return True, None
                     remote_id = row.get("id")
                     if found and (confirmed_id is None or remote_id != confirmed_id):
@@ -1110,7 +1162,7 @@ class Engine(ActivityLog, Recovery):
                         return True, None
                     found = True
                     if (
-                        row.get("action") == (proof_action or "scrobble")
+                        row.get("action") == proof_action
                         and type(remote_id) is int
                         and remote_id > 0
                     ):
@@ -1442,24 +1494,14 @@ class Engine(ActivityLog, Recovery):
                         if not any(j["id"] == job["id"] for j in ledger["queue"]):
                             return
                     if finished and (job["path"] == "/sync/history" or uncertain or late):
-                        existing, recovered_id = await self.find_delivered_history(
-                            member, account, job
-                        )
+                        existing = await self.history_exists(member, account, job)
                         if existing:
                             result = {
                                 "action": "minute_merged"
                                 if job.get("export_collision")
                                 else "already_synced"
                             }
-                            if job.get("history_dispatch") == {
-                                "item": job["item"],
-                                "minute": trakt_minute(job.get("history_at", job["occurred_at"])),
-                            }:
-                                _, recovered_id = await self.find_delivered_history(
-                                    member, account, job, proof_action="watch"
-                                )
-                            if recovered_id is not None:
-                                result["history_id"] = recovered_id
+                            await self.preserve_unconfirmed_history(member, account, job)
                         else:
                             live = self.watching_for(ledger, job["key"])
                             if job.get("clear_watching") and not late and live:
@@ -1573,18 +1615,22 @@ class Engine(ActivityLog, Recovery):
                 remote_id = (
                     result.get("id")
                     if job["path"] == "/scrobble/stop" and result.get("action") == "scrobble"
-                    else result.get("history_id")
+                    else None
                 )
                 if type(remote_id) is int and remote_id > 0:
                     await self.remember_outbound_history(member, account, remote_id, job["item"])
                 elif job["path"] == "/sync/history":
-                    await self.remember_explicit_history(
+                    retry_at = await self.remember_explicit_history(
                         member,
                         account,
                         job["item"],
                         job.get("history_at", job["occurred_at"]),
                         result,
                     )
+                    if retry_at:
+                        ledger["requests_not_before"] = max(
+                            ledger.get("requests_not_before", 0), retry_at
+                        )
                 watched_at = job["occurred_at"]
                 if delivered and delivered.get("export"):
                     watched_at = max(watched_at, delivered["export"]["watched_at"], key=timestamp)
