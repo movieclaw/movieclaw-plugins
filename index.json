@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "generated_at": "2026-11-18T03:08:16Z",
+  "generated_at": "2026-11-30T18:43:17Z",
   "signed": true,
   "key_id": "catalog-1",
   "repository": "https://github.com/movieclaw/movieclaw-plugins",
@@ -2877,7 +2877,7 @@
     {
       "id": "trakt-sync",
       "name": "Trakt 自动追踪",
-      "summary": "播放、已看与收藏同步到各成员的 Trakt，支持确认后的双向历史同步",
+      "summary": "将播放与收藏同步到各成员的 Trakt，可自动导入 Trakt 已看并查看双向活动",
       "description": "将 MovieClaw 播放活动自动同步到各成员绑定的 Trakt 账号",
       "category": "tools",
       "author": {
