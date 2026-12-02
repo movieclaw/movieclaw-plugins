@@ -1,0 +1,49 @@
+[plugin]
+id = "p115-import"
+title = "115 分享转存入库"
+version = "0.5.4"
+entry = "p115_import"
+runtime = "process"
+sdk = "^1.1"
+description = "适配 MovieClaw v0.44：链接持久受理、复用原生识别/分库/命名/季集仲裁，转存后仅扫描本次作品网盘目录并逐文件核验。支持管理员工作台与成员共享入库：成员仅可预演、提交、确认作品和查看共享进度，原链接加密保存；账号登录、全局设置、取消、维护及删除旧文件仍仅管理员可用。"
+
+[requires]
+"host-ops" = "^1.0"
+"plugin-data" = "^1.0"
+"plugin-files" = "^1.0"
+"plugin-routes" = "^1.0"
+"plugin-jobs" = "^1.0"
+"plugin-events" = "^1.0"
+"job-handlers" = "^1.1"
+
+[permissions]
+operations = [
+  "dl.resolve-target",
+  "discover.get-title-details",
+  "search.titles",
+  "library.list",
+  "library.items.get",
+  "library.scan.start",
+  "library.items.delete-file",
+  "jobs.show",
+  "jobs.list",
+  "jobs.retry",
+  "jobs.cancel",
+  "scrape.show",
+]
+paths = [{ path = "/app/models/torrent-ner", mode = "read" }]
+network = true
+
+[[events]]
+name = "p115-import.notice"
+title = "115 转存进度"
+
+[[notifications]]
+event = "p115-import.notice"
+title = "115 转存通知"
+body = "{message}"
+audience = "admins"
+default = true
+level = "active"
+open = "plugin"
+description = "发送已勾选通知的 115 转存进度、需要处理和处理结果。"
