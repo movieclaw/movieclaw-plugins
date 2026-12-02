@@ -285,3 +285,10 @@ body.workspace-ready:not(.wall-immersive) .wall-quick-toggle{left:auto;right:6px
  .workspace-toolbar {height:130px;padding-block:8px;grid-template-rows:44px 44px 18px;gap:4px}
  .workspace-view-status,.workspace-view-status>* {height:18px;line-height:18px!important}
 }
+
+/* 宿主的 surface-inset 可能为半透明白色，不能充当实色按钮的反色文字。
+   按宿主已同步的 color-scheme 选不透明底色，同时供选中筛选与弹窗使用。 */
+html.native-page {--bg:var(--mc-bg,#080808)}
+@supports (color:light-dark(#fff,#080808)) {
+ html.native-page {--bg:var(--mc-bg,light-dark(#fff,#080808))}
+}
