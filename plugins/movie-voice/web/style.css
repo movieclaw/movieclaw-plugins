@@ -125,3 +125,50 @@ dialog::backdrop { background: #000c; }
 .season-selection { border:1px solid var(--border,#333); border-radius:8px; padding:16px; margin:16px 0; }
 .season-selection label { display:flex; align-items:center; gap:10px; margin:10px 0; }
 .season-selection input { width:auto; accent-color:currentColor; }
+
+/* 0.2.2：搜索优先、配置渐进展开；宿主语义色保证同源嵌入的明暗一致。 */
+:root {
+  --bg:var(--mc-bg,#000);--surface:var(--mc-surface-main,#0b0b0b);
+  --raised:var(--mc-surface-raised,#181818);--inset:var(--mc-surface-inset,#141414);
+  --text:var(--mc-text,#fff);--muted:var(--mc-text-muted,#b3b3b3);--faint:var(--mc-text-faint,#a1a1aa);
+  --line:var(--mc-line,#292929);--line-strong:var(--mc-line-strong,#525252);
+  --action:var(--text);--on-action:var(--bg);--text-page:28px;
+}
+:root[data-mc-color-scheme=light] {
+  --bg:var(--mc-bg,#fafafa);--surface:var(--mc-surface-main,#fff);--raised:var(--mc-surface-raised,#fff);
+  --inset:var(--mc-surface-inset,#f1f3f5);--text:var(--mc-text,#18212b);--muted:var(--mc-text-muted,#4b5563);
+  --faint:var(--mc-text-faint,#596474);--line:var(--mc-line,#dce1e6);--line-strong:var(--mc-line-strong,#aab3bf);
+}
+button,.button {min-height:44px;background:var(--action);color:var(--on-action);border-radius:8px}
+button:hover:not(:disabled),.button:hover {background:color-mix(in srgb,var(--action) 82%,var(--bg))}
+.secondary {background:var(--inset);color:var(--text);border:1px solid var(--line-strong)}
+.secondary:hover:not(:disabled),.button.secondary:hover {background:var(--line)}
+:where(button,a,summary,input):focus-visible {outline:2px solid var(--text);outline-offset:3px}
+input {border-radius:8px;min-height:48px}
+input:focus {outline-color:var(--text)}
+.intro {margin-top:32px}.intro .eyebrow {color:var(--muted);font-size:12px;margin:0 0 8px}
+.intro h2 {font-size:clamp(24px,4vw,32px);line-height:1.3;letter-spacing:-.03em;margin-bottom:12px}
+#search {padding:8px;background:var(--surface);border:1px solid var(--line-strong);border-radius:12px;gap:8px}
+#search input {border:0;background:transparent}#search button {min-width:108px}
+#status {min-height:24px;padding-inline:2px}
+.setup {padding:0;margin:32px 0 0;background:var(--surface);border-radius:12px}
+.setup-summary {display:flex;align-items:center;justify-content:space-between;gap:16px;padding:20px 24px;cursor:pointer;list-style:none;min-height:72px}
+.setup-summary::-webkit-details-marker {display:none}.setup-summary strong {display:block;font-size:14px;font-weight:600}
+.setup-summary span span {display:block;color:var(--muted);font-size:12px;margin-top:4px}
+.setup-indicator {font-size:20px;flex:none}.setup[open] .setup-indicator {transform:rotate(45deg)}
+.setup-body {padding:0 24px 24px;border-top:1px solid var(--line)}.setup-heading {padding-top:24px}
+.card {background:transparent;border-radius:8px}.card h2 {overflow-wrap:anywhere}.card .badge {display:inline-block;margin:4px 0 0}
+.card:hover .poster {outline-color:var(--text)}
+#detail {padding:0;overflow:hidden;border-radius:12px;max-height:calc(100dvh - 32px)}
+#detail[open] {display:flex;flex-direction:column}.detail-heading {display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 20px;border-bottom:1px solid var(--line);flex:none}
+.detail-heading h2 {font-size:16px;margin:0}.close {float:none;width:44px;height:44px;min-height:44px;background:var(--inset);color:var(--text)}
+#detail-content {min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:24px}
+.season-selection {border-color:var(--line-strong)}.season-selection label {min-height:44px;margin:0}.season-selection input {min-height:0;flex:none;width:18px;height:18px}
+.meta,.badge,.pill {font-variant-numeric:tabular-nums}
+@media(max-width:767px) {
+  main {padding-top:24px}.page-title p {font-size:13px}header {gap:12px}.page-meta .pill {font-size:11px}
+  #search {gap:4px;padding:6px}#search input {padding-inline:8px}#search button {min-width:88px;padding-inline:12px}
+  .setup-summary {padding:18px 16px}.setup-body {padding:0 16px 20px}.setup-summary strong {font-size:15px}
+  #detail {width:calc(100% - 16px);max-height:calc(100dvh - 16px);margin:auto;border-radius:12px}
+  #detail-content {padding:20px 16px max(20px,env(safe-area-inset-bottom))}.detail-heading {padding:8px 12px}
+}

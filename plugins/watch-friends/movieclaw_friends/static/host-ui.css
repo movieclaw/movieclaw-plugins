@@ -72,3 +72,29 @@ dialog.ui-dialog>.ui-dialog-footer:empty{display:none}
 .discovery-admin .network-server-form{display:grid;gap:12px}
 .discovery-admin .network-server-form>.button{justify-self:start}
 .directory-card.network-card .network-movies{grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}
+
+/* 0.2.2：同一触控尺度、清晰的足迹文字和不遮挡操作的移动弹窗。 */
+:root {--ui-hit-target:44px}
+.button,.tab {min-height:var(--ui-hit-target)}
+.tabs {scroll-padding-inline:8px;overscroll-behavior-x:contain}.tab {flex-shrink:0}
+.personal-stats,.count-pill,.tab-count,.watch-preview-stats {font-variant-numeric:tabular-nums}
+.personal-history-heading,.section-heading {flex-wrap:wrap}
+.personal-film :is(.media-title,small),.sync-report-copy {overflow-wrap:anywhere}
+.personal-film small {font-size:12px;line-height:1.6}.personal-film .media-title {font-size:14px;line-height:1.5}
+.watch-empty,.empty-state {background:var(--surface-inset);border-style:solid}
+dialog.ui-dialog .ui-dialog-close {flex-basis:44px;width:44px;height:44px;min-height:44px}
+dialog.ui-dialog>.ui-dialog-footer {padding-bottom:max(12px,env(safe-area-inset-bottom))}
+@media(max-width:767px) {
+  .site-header {padding:16px max(16px,env(safe-area-inset-right)) 12px max(16px,env(safe-area-inset-left))}
+  .workspace {padding-inline:16px;padding-bottom:calc(32px + env(safe-area-inset-bottom))}
+  .tabs {display:flex;width:100%;gap:4px;padding:4px;overflow-x:auto;scrollbar-width:thin;border-radius:var(--ui-radius-card)}
+  .tabs .tab {flex:0 0 auto;font-size:13px;padding:10px 14px;gap:6px;min-height:44px}.tabs .nav-icon {width:16px;height:16px}
+  .page-heading {gap:16px}.page-heading h1 {font-size:24px}.personal-identity .muted {font-size:13px}
+  .personal-toolbar {gap:12px;flex-wrap:wrap}.personal-history-grid {gap:24px 12px}
+  .personal-film small {font-size:12px}.personal-film .media-title {font-size:14px}.personal-sources>.muted {font-size:13px}
+  .section-heading .field-help,.watch-check,.watch-field,.sync-platform-heading small {font-size:13px;line-height:1.6}
+  .watch-check {min-height:44px;align-items:center}.watch-check input {margin-top:0}
+  dialog.ui-dialog {width:calc(100vw - 16px);max-width:none;max-height:calc(100dvh - 16px)}
+  dialog.ui-dialog>.ui-dialog-head {min-height:64px;padding:10px 16px}
+  dialog.ui-dialog>.ui-dialog-body {padding:20px 16px}.ui-dialog-actions>.button {min-height:44px}
+}
