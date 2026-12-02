@@ -50,3 +50,33 @@ label.model-consent input[type=checkbox]{margin-top:2px}
 .maintenance-settings{display:grid;grid-template-columns:2fr 1fr 1fr;gap:14px}.maintenance-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:20px 0}.maintenance-card{min-width:0;border:1px solid var(--line);border-radius:12px;padding:18px;background:var(--mc-glass-fill,rgba(255,255,255,.04));overflow-wrap:anywhere}.maintenance-head{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.maintenance-head img{object-fit:contain;flex-shrink:0}.maintenance-head h3{flex:1;min-width:0;margin:0;font-size:var(--text-body)}.maintenance-controls{display:flex;align-items:center;gap:16px;margin:18px 0;flex-wrap:wrap}.maintenance-controls>label:not(.inline-check){flex:1;min-width:140px}.maintenance-facts{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:16px 0}.maintenance-facts dt{color:var(--text-faint);font-size:var(--text-caption)}.maintenance-facts dd{margin:5px 0 0;font-size:var(--text-sub)}.maintenance-facts>div:last-child{grid-column:1/-1}.maintenance-rule,.maintenance-history{margin-top:16px;border-top:1px solid var(--line);padding-top:12px;font-size:var(--text-sub)}.maintenance-rule summary,.maintenance-history summary{cursor:pointer}.maintenance-rule label{margin-top:12px}.maintenance-rule input{min-width:0}.maintenance-history ul{padding-left:20px;line-height:1.8}.maintenance-card .actions{margin:16px 0}.page-tabs{flex-wrap:wrap}@media(max-width:767px){.page-tabs button{flex:1 0 calc(50% - 4px)}.maintenance-grid,.maintenance-settings{grid-template-columns:1fr}.maintenance-card{padding:16px}.maintenance-card .actions .button{white-space:normal;min-height:40px}.maintenance-facts{grid-template-columns:1fr}.maintenance-facts>div:last-child{grid-column:auto}}
 .common-settings label.maintenance-all{flex-direction:row;align-items:center;gap:8px}
 .maintenance-batch-actions{flex-wrap:wrap}.maintenance-batch-actions .button{white-space:normal;min-height:40px}.maintenance-facts>div{min-width:0}
+
+/* 0.2.2：用表面区分层级，真实统计使用等宽数字；触控不再依赖小图标命中。 */
+:root {--bg:var(--mc-bg,#000);--card:var(--mc-surface-raised,#181818);--field:var(--mc-surface-inset,#101010);--text-faint:var(--mc-text-faint,#a1a1aa)}
+:root[data-mc-color-scheme=light] {--bg:var(--mc-bg,#fafafa);--card:var(--mc-surface-raised,#fff);--field:var(--mc-surface-inset,#f1f3f5);--text:var(--mc-text,#18212b);--text-muted:var(--mc-text-muted,#4b5563);--text-faint:var(--mc-text-faint,#596474);--line:var(--mc-line,#dce1e6);--line-strong:var(--mc-line-strong,#aab3bf);--accent-ring:var(--text);--ok:var(--mc-ok,#17643f);--danger:var(--mc-danger,#b42332)}
+.metrics article,.site-list,.maintenance-card,.overview-card,.assistant-panel {background:var(--card);box-shadow:none}
+.metrics strong,.facts dd,.maintenance-facts dd,.overview-card strong,.insight-ranking {font-variant-numeric:tabular-nums}
+.shell .button {min-height:44px;border-radius:8px;background:var(--field);border-color:var(--line);box-shadow:none}
+.button.primary {background:var(--text);color:var(--bg);box-shadow:none}.button.primary:hover {background:color-mix(in srgb,var(--text) 85%,var(--bg));filter:none}
+.detail-toggle {width:44px;height:44px;flex:0 0 44px}.group-toggle {min-height:44px}
+.page-tabs {width:100%;padding:4px;gap:4px;background:var(--field)}.page-tabs button {flex:1;min-height:44px;padding:10px 16px;white-space:nowrap}
+input:not([type=checkbox]):not([type=radio]),select {min-height:44px;background:var(--field);border-color:var(--line-strong)}
+select option {background:var(--card);color:var(--text)}
+.page-tabs button[aria-pressed=true] {background:var(--card);box-shadow:0 1px 3px #0001;font-weight:600}
+:where(.inline-check,.model-consent,.overview-privacy-options label) {min-height:44px;cursor:pointer}
+:is(dialog,.assistant-panel,.maintenance-card) :is(h2,h3,p,label) {overflow-wrap:anywhere}
+@media(max-width:767px) {
+  .shell {padding:20px max(16px,env(safe-area-inset-right)) calc(32px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+  .header-actions .button {flex:1;min-height:44px}.brand-title {margin-top:16px}.brand-icon {width:44px;height:44px;border-radius:10px}
+  .page-tabs {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}.page-tabs button {padding:10px 8px}
+  .metrics article {padding:16px 14px}.metrics strong {font-size:28px}.metrics small {line-height:1.6}
+  .row-actions {padding-left:0;gap:8px}.row-actions>.button {flex:1}
+  .site-head {gap:12px}.site-detail {padding:0 16px}.detail-section {flex-direction:column;gap:10px}.detail-content,.facts {width:100%}
+  .maintenance-card .actions .button,.maintenance-batch-actions .button,.insight-persona .button {min-height:44px;font-size:13px}
+  .maintenance-history summary,.maintenance-rule summary,.overview-insights>summary {min-height:44px;padding-block:8px}
+  .site-note {line-height:1.75}.overview-privacy-options {row-gap:4px}
+}
+
+/* 弹窗也必须使用同一语义表面，不能在浅色模式保留深色硬编码背景。 */
+.overview-dialog {background:var(--card);color:var(--text)}
+@media(max-width:767px) {.insight-rank-row,.insight-legend-item {min-height:44px}.assistant-panel .button {min-height:44px}}
