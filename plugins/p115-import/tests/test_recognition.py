@@ -1,12 +1,14 @@
-"""只读识别回归：真实本体名称模型 + 模拟宿主接口；不登录、不转存、不删文件。"""
+"""只读识别回归：复用本体解析库，模拟宿主接口和模型文件权限；不登录、不转存、不删文件。"""
 
 import asyncio
 import logging
 import os
 import unittest
 from copy import deepcopy
+from io import BytesIO
+from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, call, patch
 
 import p115recognition as r
 import p115_import as plugin
@@ -440,23 +442,26 @@ class OfflineCheckpointCompatibilityTests(unittest.TestCase):
 
 class ParserPermissionsTests(unittest.IsolatedAsyncioTestCase):
     async def test_model_is_read_only_via_granted_file_interface(self):
-        class Files:
-            def __init__(self): self.calls=[]
-            async def open(self,path,mode):
-                self.calls.append((path,mode))
-                return open(path,mode)
-        files=Files()
-        parser=r.CoreParser(files,logging.getLogger("test"))
-        before=os.environ.get("MOVIECLAW_NER_DIR")
+        payloads = {name: f"fixture:{name}".encode() for name in r.MODEL_FILES}
+        paths = {f"{r.MODEL_DIRECTORY}/{name}": data for name, data in payloads.items()}
+        files = SimpleNamespace(open=AsyncMock(side_effect=lambda path, mode: BytesIO(paths[path])))
+        parser = r.CoreParser(files, logging.getLogger("test"))
+        before = os.environ.get("MOVIECLAW_NER_DIR")
         try:
-            await parser.ensure()
-            await parser.ensure()
-            self.assertEqual(len(files.calls),3)
-            self.assertTrue(all(mode=="rb" for _,mode in files.calls))
+            # 只测授权读和临时副本，不要求 CI 安装生产容器的 ONNX 模型。
+            with patch.object(r, "parsed", return_value={"titles_en": ["Mousetrap"], "year": 2026}) as probe:
+                await parser.ensure()
+                await parser.ensure()
+            self.assertEqual(files.open.await_args_list, [call(path, "rb") for path in paths])
+            self.assertEqual({path.name: path.read_bytes() for path in Path(parser.temp.name).iterdir()}, payloads)
+            probe.assert_called_once_with("Mousetrap.2026.S01E01.2160p.mkv")
             self.assertTrue(parser.ready)
         finally:
             parser.close()
-            if before: os.environ["MOVIECLAW_NER_DIR"]=before
+            if before is None:
+                os.environ.pop("MOVIECLAW_NER_DIR", None)
+            else:
+                os.environ["MOVIECLAW_NER_DIR"] = before
 
     async def test_ungranted_model_path_fails_closed(self):
         files=SimpleNamespace(open=AsyncMock(side_effect=PermissionError("未授权")))
