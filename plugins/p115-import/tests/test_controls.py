@@ -12,8 +12,8 @@ import p115board as board
 import p115controls as controls
 import p115requests as requests
 import p115_import as plugin
-from test_flow import Store, Context, plan
-from test_board import job
+from .test_flow import Store, Context, plan
+from .test_board import job
 
 
 class CancelControls(unittest.IsolatedAsyncioTestCase):

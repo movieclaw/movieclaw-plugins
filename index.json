@@ -1,10 +1,93 @@
 {
   "schema": 2,
-  "generated_at": "2026-10-31T02:05:59Z",
+  "generated_at": "2026-11-18T03:08:16Z",
   "signed": true,
   "key_id": "catalog-1",
   "repository": "https://github.com/movieclaw/movieclaw-plugins",
   "plugins": [
+    {
+      "id": "actor-avatar",
+      "name": "演员头像补全",
+      "summary": "从 gfriends 头像库给本地视频库的演员补头像：只写 NFO 的 <thumb>，默认只预览，带台账与一键撤销。",
+      "description": "用 gfriends 头像库给本地视频库的演员补头像（在插件页面勾选库，可选 MDCx 中文译名表）：只往 NFO 写 <thumb>，再触发一次重新读取 NFO；默认只预览，可撤销。",
+      "category": "library",
+      "author": {
+        "name": "Migflyway",
+        "url": "https://github.com/Migflyway"
+      },
+      "homepage": "https://github.com/movieclaw/movieclaw-plugins/tree/main/plugins/actor-avatar",
+      "repository": "https://github.com/movieclaw/movieclaw-plugins/tree/main/plugins/actor-avatar",
+      "license": "MIT",
+      "origin": "official",
+      "icon": {
+        "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/catalog/actor-avatar-icon-dd315c31e5e13e81.svg",
+        "sha256": "dd315c31e5e13e81e617f99385e2a33e8a58302c643fbde0d41fa4018b895663",
+        "size": 437
+      },
+      "screenshots": [],
+      "deprecated": null,
+      "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=actor-avatar",
+      "downloads": 8,
+      "latest": "0.5.1",
+      "latest_stable": "0.5.1",
+      "versions": [
+        {
+          "version": "0.5.1",
+          "prerelease": false,
+          "released_at": "2026-11-05T06:10:29Z",
+          "yanked": null,
+          "notes": "- **去掉默认目标库**：以前没在插件页面勾选过、也没有 0.1.x 旧设置 `libraries` 时，会按库名「小姐姐」找库；现在不再有任何默认库。\n  没选库时定时任务、新片入库、手动运行、按番号搜索和 AI 推荐都不做任何事（不读条目、不写文件、不记运行记录），\n  只记一行日志；运行结果状态为 `no_selection`，报告里 `settings.library_source` 为 `none`，插件页面「概览」顶部提示去「设置」勾选目标媒体库。\n- **已有的勾选不受影响**：在插件页面保存过的勾选照旧生效，0.1.x `libraries` 设置的一次性迁移也和以前一样。\n  从没保存过勾选的安装（以前靠默认库名工作的）升级后需要到插件页面勾选一次目标媒体库并保存。\n",
+          "changelog_url": "https://github.com/movieclaw/movieclaw-plugins/releases/tag/actor-avatar-v0.5.1",
+          "source_url": "https://github.com/movieclaw/movieclaw-plugins/tree/actor-avatar-v0.5.1/plugins/actor-avatar",
+          "readme": {
+            "url": "https://raw.githubusercontent.com/movieclaw/movieclaw-plugins/actor-avatar-v0.5.1/plugins/actor-avatar/README.md",
+            "sha256": "c9d4882a04605ef64e9270aeffa9f9b8e37f0831ae2be2a0fd5380706d9266c4",
+            "size": 15921
+          },
+          "runtime": "process",
+          "sdk": "^1.0",
+          "requires": {
+            "library.items.arrived": "^1.0",
+            "scheduled-tasks": "^1.0",
+            "job-handlers": "^1.1"
+          },
+          "platforms": [
+            "any"
+          ],
+          "permissions": {
+            "operations": [
+              "app.show",
+              "library.list",
+              "library.items.list",
+              "library.items.get",
+              "library.items.refresh-metadata",
+              "jobs.show",
+              "agent:none"
+            ],
+            "paths": [
+              {
+                "path": "library",
+                "mode": "rw"
+              }
+            ],
+            "network": true,
+            "callbacks": [],
+            "events": []
+          },
+          "web": true,
+          "dependencies": null,
+          "artifacts": [
+            {
+              "platform": "any",
+              "filename": "actor-avatar-0.5.1.mcplugin",
+              "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/actor-avatar-v0.5.1/actor-avatar-0.5.1.mcplugin",
+              "sha256": "d361ea3505a475f4abe891e7fa877ceba6aa38960016e46bbe8489fe5d18a44a",
+              "size": 198770
+            }
+          ]
+        }
+      ]
+    },
     {
       "id": "cast-cn",
       "name": "演职人员中文刮削",
@@ -27,10 +110,122 @@
       "screenshots": [],
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=cast-cn",
-      "downloads": 0,
-      "latest": "0.3.3",
-      "latest_stable": "0.3.3",
+      "downloads": 19,
+      "latest": "0.3.5",
+      "latest_stable": "0.3.5",
       "versions": [
+        {
+          "version": "0.3.5",
+          "prerelease": false,
+          "released_at": "2026-11-01T02:07:27Z",
+          "yanked": null,
+          "notes": "- 修复**多任务并发时互相饿死**：旧实现在任务内阻塞等待主程序刷新完成（最长 10 分钟），多个条目同时等待时各自占着一个执行器槽位，而它们的刷新任务又排在队列里拿不到槽位——互相等死，活动中心呈现「一直未完成」。现在创建刷新任务后**立即释放槽位**，刷新没完成就自动延迟重查（任务重试里续跑复核）；等待超过重试预算的以「已写入并触发刷新」收尾，复核延至下一轮补跑自动续验。实机验证：4 条目并发 20 秒完成（原同样场景 15 分钟死锁）。\n- 刷新任务失败或被清理时自动重建；刷新状态轮询改用 `jobs.show`（清单权限同步：`jobs.wait` → `jobs.show`）。\n",
+          "changelog_url": "https://github.com/movieclaw/movieclaw-plugins/releases/tag/cast-cn-v0.3.5",
+          "source_url": "https://github.com/movieclaw/movieclaw-plugins/tree/cast-cn-v0.3.5/plugins/cast-cn",
+          "readme": {
+            "url": "https://raw.githubusercontent.com/movieclaw/movieclaw-plugins/cast-cn-v0.3.5/plugins/cast-cn/README.md",
+            "sha256": "ba1d9810cd60f3c2c80da4c933856620594fa8a94df7d754175d0649b29df78b",
+            "size": 3981
+          },
+          "runtime": "process",
+          "sdk": "^1.0",
+          "requires": {
+            "library.items.arrived": "^1.0",
+            "scheduled-tasks": "^1.0",
+            "job-handlers": "^1.1"
+          },
+          "platforms": [
+            "any"
+          ],
+          "permissions": {
+            "operations": [
+              "app.show",
+              "library.list",
+              "library.items.list",
+              "library.items.get",
+              "library.items.refresh-metadata",
+              "jobs.show",
+              "people.show",
+              "search.titles"
+            ],
+            "paths": [
+              {
+                "path": "library",
+                "mode": "rw"
+              }
+            ],
+            "network": true,
+            "callbacks": [],
+            "events": []
+          },
+          "web": true,
+          "dependencies": null,
+          "artifacts": [
+            {
+              "platform": "any",
+              "filename": "cast-cn-0.3.5.mcplugin",
+              "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/cast-cn-v0.3.5/cast-cn-0.3.5.mcplugin",
+              "sha256": "a8d3206c88fbf939b52d81f1097fd8cd8fc9ec34766be255dca7be4ad87c6f78",
+              "size": 51249
+            }
+          ]
+        },
+        {
+          "version": "0.3.4",
+          "prerelease": false,
+          "released_at": "2026-10-31T10:09:58Z",
+          "yanked": null,
+          "notes": "- 新增**失效头像修复**：老工具写进 NFO 的头像地址缺扩展名（TMDB 图床一律 404，详情页显示空头像），现在按 TMDB 人物 id 从人物表回填正确地址（人物页用的就是它，本地缓存多半还在），重写 NFO 并刷新；豆瓣未命中也能修，处理条件不命中的演员照修。\n- 「保留现有头像」策略把失效地址按缺失处理：豆瓣照常能补。\n- 「不改动头像」策略下不做修复（尊重用户选择）。\n- 修复过程中若人物表也没有该人物，回退豆瓣匹配；都没有则保持原样等下一轮。\n",
+          "changelog_url": "https://github.com/movieclaw/movieclaw-plugins/releases/tag/cast-cn-v0.3.4",
+          "source_url": "https://github.com/movieclaw/movieclaw-plugins/tree/cast-cn-v0.3.4/plugins/cast-cn",
+          "readme": {
+            "url": "https://raw.githubusercontent.com/movieclaw/movieclaw-plugins/cast-cn-v0.3.4/plugins/cast-cn/README.md",
+            "sha256": "ba1d9810cd60f3c2c80da4c933856620594fa8a94df7d754175d0649b29df78b",
+            "size": 3981
+          },
+          "runtime": "process",
+          "sdk": "^1.0",
+          "requires": {
+            "library.items.arrived": "^1.0",
+            "scheduled-tasks": "^1.0",
+            "job-handlers": "^1.1"
+          },
+          "platforms": [
+            "any"
+          ],
+          "permissions": {
+            "operations": [
+              "app.show",
+              "library.list",
+              "library.items.list",
+              "library.items.get",
+              "library.items.refresh-metadata",
+              "jobs.wait",
+              "people.show",
+              "search.titles"
+            ],
+            "paths": [
+              {
+                "path": "library",
+                "mode": "rw"
+              }
+            ],
+            "network": true,
+            "callbacks": [],
+            "events": []
+          },
+          "web": true,
+          "dependencies": null,
+          "artifacts": [
+            {
+              "platform": "any",
+              "filename": "cast-cn-0.3.4.mcplugin",
+              "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/cast-cn-v0.3.4/cast-cn-0.3.4.mcplugin",
+              "sha256": "1724dbe2f846b6b0309d1b82e46fe2d69621801772c000a7c6665f300ae70d98",
+              "size": 49808
+            }
+          ]
+        },
         {
           "version": "0.3.3",
           "prerelease": false,
@@ -110,7 +305,7 @@
       "screenshots": [],
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=cloud-115",
-      "downloads": 57,
+      "downloads": 67,
       "latest": "0.1.0-beta.3",
       "latest_stable": null,
       "versions": [
@@ -426,6 +621,253 @@
       ]
     },
     {
+      "id": "cloud-123",
+      "name": "123 云盘",
+      "summary": "接入 123 云盘：扫码或 Token 登录、目录纳管、秒传与分片续传、原文件直链。",
+      "description": "基于 MovieClaw 核心提供的云存储能力开发的 123 云盘插件，方便将本地媒体库搬到云盘，节省本地空间",
+      "category": "storage",
+      "author": {
+        "name": "zactony",
+        "url": null
+      },
+      "homepage": "https://github.com/movieclaw/movieclaw-plugins/tree/main/plugins/cloud-123",
+      "repository": "https://github.com/movieclaw/movieclaw-plugins/tree/main/plugins/cloud-123",
+      "license": "MIT",
+      "origin": "official",
+      "icon": {
+        "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/catalog/cloud-123-icon-2b200b82d15b4cc3.png",
+        "sha256": "2b200b82d15b4cc3a5535b71619be576e05478680acaa2d2bb307ad8076dcb10",
+        "size": 3971
+      },
+      "screenshots": [],
+      "deprecated": null,
+      "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=cloud-123",
+      "downloads": 7,
+      "latest": "0.1.0-beta.10",
+      "latest_stable": null,
+      "versions": [
+        {
+          "version": "0.1.0-beta.10",
+          "prerelease": true,
+          "released_at": "2026-11-05T06:11:29Z",
+          "yanked": null,
+          "notes": "- 分片 PUT 改为 64 KiB 分块发送，保留准确 Content-Length 和单次请求，避免整片作为一次传输写入而在慢连接上超时。\n- PUT 响应读取超时从 20 秒调整为 60 秒，连接、写入及连接池超时不变；不增加重试或改变分片对账与恢复语义。\n- 增加白名单 PUT 错误诊断和流式请求、取消、慢写、停滞及延迟响应回归；不记录 URL、凭据或原始异常。\n- 精简使用说明和历史更新说明，保留功能、行为边界及通用验证方式。依赖锁不变。\n",
+          "changelog_url": "https://github.com/movieclaw/movieclaw-plugins/releases/tag/cloud-123-v0.1.0-beta.10",
+          "source_url": "https://github.com/movieclaw/movieclaw-plugins/tree/cloud-123-v0.1.0-beta.10/plugins/cloud-123",
+          "readme": {
+            "url": "https://raw.githubusercontent.com/movieclaw/movieclaw-plugins/cloud-123-v0.1.0-beta.10/plugins/cloud-123/README.md",
+            "sha256": "af5c1618796e42784ea0d2810993c092bbfb283c0dec65624d84a0c65d69bb27",
+            "size": 7181
+          },
+          "runtime": "process",
+          "sdk": "^1.0",
+          "requires": {
+            "drive-backends": "^1.5",
+            "plugin-data": "^1.0"
+          },
+          "platforms": [
+            "any"
+          ],
+          "permissions": {
+            "operations": [],
+            "paths": [],
+            "network": true,
+            "callbacks": [],
+            "events": []
+          },
+          "web": false,
+          "dependencies": {
+            "lock": {
+              "url": "https://raw.githubusercontent.com/movieclaw/movieclaw-plugins/cloud-123-v0.1.0-beta.10/plugins/cloud-123/requirements.lock",
+              "sha256": "7dfcb49bb6971eb2616254d06caf4fe6b17ac706684c5d746302a492d84c0608",
+              "size": 261455
+            },
+            "packages": [
+              {
+                "name": "bitarray",
+                "version": "3.12.3",
+                "native": true
+              },
+              {
+                "name": "brotli",
+                "version": "1.2.1",
+                "native": true
+              },
+              {
+                "name": "errno2",
+                "version": "0.0.5",
+                "native": false
+              },
+              {
+                "name": "http-response",
+                "version": "0.0.9.1",
+                "native": false
+              },
+              {
+                "name": "httpx-request",
+                "version": "0.1.9.1",
+                "native": false
+              },
+              {
+                "name": "integer-tool",
+                "version": "0.0.6.1",
+                "native": false
+              },
+              {
+                "name": "iterdir",
+                "version": "0.0.10.1",
+                "native": false
+              },
+              {
+                "name": "jh2",
+                "version": "5.0.15",
+                "native": true
+              },
+              {
+                "name": "multidict",
+                "version": "7.2.0",
+                "native": true
+              },
+              {
+                "name": "orjson",
+                "version": "3.13.0",
+                "native": true
+              },
+              {
+                "name": "p123client",
+                "version": "0.0.9.4",
+                "native": false
+              },
+              {
+                "name": "propcache",
+                "version": "0.5.4",
+                "native": true
+              },
+              {
+                "name": "python-argtools",
+                "version": "0.0.4",
+                "native": false
+              },
+              {
+                "name": "python-asynctools",
+                "version": "0.2.2",
+                "native": false
+              },
+              {
+                "name": "python-cookietools",
+                "version": "0.1.5",
+                "native": false
+              },
+              {
+                "name": "python-decotools",
+                "version": "0.0.4",
+                "native": false
+              },
+              {
+                "name": "python-dicttools",
+                "version": "0.0.5",
+                "native": false
+              },
+              {
+                "name": "python-encode-uri",
+                "version": "0.0.3",
+                "native": false
+              },
+              {
+                "name": "python-ensure",
+                "version": "0.0.2",
+                "native": false
+              },
+              {
+                "name": "python-filewrap",
+                "version": "0.3.1.1",
+                "native": false
+              },
+              {
+                "name": "python-hashtools",
+                "version": "0.0.6",
+                "native": false
+              },
+              {
+                "name": "python-http-request",
+                "version": "0.1.7.2",
+                "native": false
+              },
+              {
+                "name": "python-httpfile",
+                "version": "0.0.6.1",
+                "native": false
+              },
+              {
+                "name": "python-iterutils",
+                "version": "0.3.1.1",
+                "native": false
+              },
+              {
+                "name": "python-property",
+                "version": "0.0.3",
+                "native": false
+              },
+              {
+                "name": "python-texttools",
+                "version": "0.0.6",
+                "native": false
+              },
+              {
+                "name": "python-undefined",
+                "version": "0.0.4",
+                "native": false
+              },
+              {
+                "name": "qh3",
+                "version": "2.0.4",
+                "native": true
+              },
+              {
+                "name": "socket-keepalive",
+                "version": "0.0.1",
+                "native": false
+              },
+              {
+                "name": "urllib3-future",
+                "version": "2.25.903",
+                "native": false
+              },
+              {
+                "name": "urllib3-future-request",
+                "version": "0.0.2",
+                "native": false
+              },
+              {
+                "name": "wcwidth",
+                "version": "0.9.3",
+                "native": true
+              },
+              {
+                "name": "yarl",
+                "version": "1.25.1",
+                "native": true
+              },
+              {
+                "name": "zstandard",
+                "version": "0.25.0",
+                "native": true
+              }
+            ]
+          },
+          "artifacts": [
+            {
+              "platform": "any",
+              "filename": "cloud-123-0.1.0-beta.10.mcplugin",
+              "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/cloud-123-v0.1.0-beta.10/cloud-123-0.1.0-beta.10.mcplugin",
+              "sha256": "d76e1760156d806372ff74a9a7649040b3edf5d7730c9de7a6dd06e2f64cd553",
+              "size": 184559
+            }
+          ]
+        }
+      ]
+    },
+    {
       "id": "douban-hot-subscribe",
       "name": "豆瓣热门自动订阅",
       "summary": "豆瓣热门榜单新进榜的片自动变订阅，季号自动选，可设评分与排除词。",
@@ -443,7 +885,7 @@
       "screenshots": [],
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=douban-hot-subscribe",
-      "downloads": 8,
+      "downloads": 10,
       "latest": "1.1.0",
       "latest_stable": "1.1.0",
       "versions": [
@@ -520,7 +962,7 @@
       "screenshots": [],
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=douban-rank-subscribe",
-      "downloads": 11,
+      "downloads": 13,
       "latest": "1.0.1",
       "latest_stable": "1.0.1",
       "versions": [
@@ -624,7 +1066,7 @@
       "screenshots": [],
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=douban-wish",
-      "downloads": 9,
+      "downloads": 14,
       "latest": "1.1.0",
       "latest_stable": "1.1.0",
       "versions": [
@@ -678,6 +1120,79 @@
       ]
     },
     {
+      "id": "mc-memory",
+      "name": "记忆与上下文管家",
+      "summary": "跨会话记忆 + 会话自动压缩二合一：沉淀长期记忆，上下文到阈值自动折叠省 token。",
+      "description": "跨会话记忆 + 会话自动压缩，二合一（原 session-keeper 已并入）。每轮对话结束只读一次会话轨迹，同时驱动两件事：① 自动压缩——累计消息数或最近请求的输入 token 达到阈值就压缩上下文（只压不删，完整轨迹保留），把每次请求的输入 token 压回低位，动态节省 token；② 记忆提炼——按 Engramory 记忆协议自动沉淀值得长期记住的事实（用户偏好、纠正反馈、项目决策、资源指针），压缩发生的轮次强制提炼一次，赶在上下文折叠前存好长期记忆；活跃记忆进有界索引（软/硬双上限、写前拦截），冷记忆归档出索引不删内容；AI 开局只拿索引指针、按需取全文、关键词全文检索；自带体检（近似重复、超大笔记、失效链接、冷记忆建议归档）；提取后端支持多后端顺序故障切换（如 GLM 为主、DeepSeek 兜底，额度用尽自动切换）；左侧栏提供管理页（索引 / 检索 / 新增 / 编辑 / 置顶 / 归档 / 恢复 / 删除 / 体检 / 压缩管家看板与手动压缩）。",
+      "category": "tools",
+      "author": {
+        "name": "DongShu",
+        "url": "https://github.com/DongShull"
+      },
+      "homepage": "https://github.com/movieclaw/movieclaw-plugins/tree/main/plugins/mc-memory",
+      "repository": "https://github.com/movieclaw/movieclaw-plugins/tree/main/plugins/mc-memory",
+      "license": "MIT",
+      "origin": "official",
+      "icon": {
+        "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/catalog/mc-memory-icon-bcccb8e9f800b6a8.svg",
+        "sha256": "bcccb8e9f800b6a83a556159ae92f4d4a61ee83aecd3a99ea17e39fcacc604de",
+        "size": 359
+      },
+      "screenshots": [],
+      "deprecated": null,
+      "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=mc-memory",
+      "downloads": 1,
+      "latest": "0.4.7",
+      "latest_stable": "0.4.7",
+      "versions": [
+        {
+          "version": "0.4.7",
+          "prerelease": false,
+          "released_at": "2026-11-12T10:09:01Z",
+          "yanked": null,
+          "notes": "首个在本仓库发布的版本（此前为个人开发版，能力到此已定型）。\n\n- **记忆 + 压缩二合一**：同一轮只读一次会话轨迹，同时驱动上下文自动压缩与长期记忆提炼。\n- **记忆库**：五类笔记（iron / user / feedback / project / reference）、有界索引（软硬双上限、写前查重拦截）、按 id 取全文、关键词全文检索、`[[笔记名]]` 互链、体检（近似重复 / 超大笔记 / 失效链接 / 冷记忆）、归档与恢复（归档只移出索引，内容保留）。\n- **上下文压缩**：消息数或输入 token 达到阈值自动压缩，带冷却与「运行中会话跳过」；只压不删，完整轨迹保留；提供压缩历史看板、累计节省 token 统计与手动压缩。\n- **续接同步**：检测到新压缩摘要时先提炼一次，接住交接摘要里的进行中任务。\n- **多后端故障切换**：最多三个 OpenAI 兼容后端按槽位顺序组成「主力→兜底」链，额度用尽 / 鉴权失效自动切换，瞬时抖动只重试。\n- **管理页**：记忆管家整页——索引与卡片视图、检索、增删改、置顶、归档恢复、体检、压缩看板；操作按钮带图标。\n- **AI 提炼引导**：自动提炼单条 ≤600 字、单次最多 8 条、宁低勿高，写入前查重；人工写入不限字数（2 万字兜底）。\n",
+          "changelog_url": "https://github.com/movieclaw/movieclaw-plugins/releases/tag/mc-memory-v0.4.7",
+          "source_url": "https://github.com/movieclaw/movieclaw-plugins/tree/mc-memory-v0.4.7/plugins/mc-memory",
+          "readme": {
+            "url": "https://raw.githubusercontent.com/movieclaw/movieclaw-plugins/mc-memory-v0.4.7/plugins/mc-memory/README.md",
+            "sha256": "54c6bce368f7625c86e2c5dcec3bc1264eb8b310a83e4e5e75b1114cba4ee4b6",
+            "size": 4248
+          },
+          "runtime": "process",
+          "sdk": "^1.0",
+          "requires": {
+            "agent.run.finished": "^1.2"
+          },
+          "platforms": [
+            "any"
+          ],
+          "permissions": {
+            "operations": [
+              "session.get-transcript",
+              "session.compact-context"
+            ],
+            "paths": [],
+            "network": true,
+            "callbacks": [],
+            "events": [
+              "agent.run.finished"
+            ]
+          },
+          "web": true,
+          "dependencies": null,
+          "artifacts": [
+            {
+              "platform": "any",
+              "filename": "mc-memory-0.4.7.mcplugin",
+              "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/mc-memory-v0.4.7/mc-memory-0.4.7.mcplugin",
+              "sha256": "a6dce0322f56f415ebc993ddae3e028b6a5546911a45836395c125b746eef955",
+              "size": 46656
+            }
+          ]
+        }
+      ]
+    },
+    {
       "id": "movie-voice",
       "name": "寻映",
       "summary": "Siri 语音找电影和剧集，纠正片名、核对库存，确认后观看或订阅。",
@@ -699,7 +1214,7 @@
       "screenshots": [],
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=movie-voice",
-      "downloads": 18,
+      "downloads": 19,
       "latest": "0.2.1",
       "latest_stable": "0.2.1",
       "versions": [
@@ -927,7 +1442,7 @@
       "screenshots": [],
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=notifyhub",
-      "downloads": 12,
+      "downloads": 19,
       "latest": "2.3.0",
       "latest_stable": "2.3.0",
       "versions": [
@@ -1014,7 +1529,7 @@
       "screenshots": [],
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=openlist-direct-link",
-      "downloads": 13,
+      "downloads": 14,
       "latest": "0.1.0",
       "latest_stable": "0.1.0",
       "versions": [
@@ -1061,6 +1576,290 @@
       ]
     },
     {
+      "id": "p115-import",
+      "name": "115 分享转存入库",
+      "summary": "115 分享 / ed2k 转存入库：复用原生识别分库与批次季集，转存后范围扫描核验，带看板。",
+      "description": "适配 MovieClaw v0.44：链接持久受理、复用原生识别/分库/命名/季集仲裁，转存后仅扫描本次作品网盘目录并逐文件核验。命名与显示语言分离；网页批量异名改名、按目标目录分组批量移动，分块后按文件编号核验并保存逐文件检查点；短查询自适应节流。保持同集体积最大规则，旧文件先保留，预览具体路径并独立确认后才清理。支持取消、检查点续跑、候选确认与空暂存清理；侧栏提供115入库工作台。",
+      "category": "library",
+      "author": {
+        "name": "zzj6666",
+        "url": "https://github.com/zzj6666"
+      },
+      "homepage": "https://github.com/movieclaw/movieclaw-plugins/tree/main/plugins/p115-import",
+      "repository": "https://github.com/movieclaw/movieclaw-plugins/tree/main/plugins/p115-import",
+      "license": "见仓库许可证",
+      "origin": "official",
+      "icon": {
+        "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/catalog/p115-import-icon-6f1dcaaa44e31a9e.svg",
+        "sha256": "6f1dcaaa44e31a9e07699321fbb068f74332a83c67a995eedf106eaa5004d8b0",
+        "size": 303
+      },
+      "screenshots": [],
+      "deprecated": null,
+      "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=p115-import",
+      "downloads": 8,
+      "latest": "0.4.14",
+      "latest_stable": "0.4.14",
+      "versions": [
+        {
+          "version": "0.4.14",
+          "prerelease": false,
+          "released_at": "2026-11-03T06:04:06Z",
+          "yanked": null,
+          "notes": "- 在侧栏「115 转存」集中展示设置、账号与开放平台授权状态；直接生成登录和授权二维码，保存前可放弃修改。\n- 设置在首次启动时迁移到插件加密数据；保留旧配置供回退。取消重复的插件详情设置表单，移除未使用的旧回调依赖。\n- 转存结果使用 MovieClaw 统一通知，按管理员的通知偏好和已绑定渠道发送，不再单独填写企微通知地址和接收人。通知隐藏分享链接与提取码。\n- 库存核验成功且 TMDB 身份准确时附带公开作品链接，供支持的通知渠道获取图片；不能识别或取图失败时不推测作品。父子任务并发完成时复核通知检查点，避免重复通知；事件未发布成功时不标记为已发送。\n- 继续按批次季集比较文件体积；旧文件先保留，必须预览清单并单独确认后才清理。转存后仅对本作品的网盘目录扫描、逐文件核验。\n\n升级注意：需在「账号 → 通知」检查「115 转存通知」开关与渠道绑定；通知是否有图由具体渠道决定。统一通知为实时投递，不承诺离线补发。\n",
+          "changelog_url": "https://github.com/movieclaw/movieclaw-plugins/releases/tag/p115-import-v0.4.14",
+          "source_url": "https://github.com/movieclaw/movieclaw-plugins/tree/p115-import-v0.4.14/plugins/p115-import",
+          "readme": {
+            "url": "https://raw.githubusercontent.com/movieclaw/movieclaw-plugins/p115-import-v0.4.14/plugins/p115-import/README.md",
+            "sha256": "2dcbc2547fcfec9486b67d28c920294268ea212559f34f3c05fd3225f8309173",
+            "size": 3647
+          },
+          "runtime": "process",
+          "sdk": "^1.1",
+          "requires": {
+            "host-ops": "^1.0",
+            "plugin-data": "^1.0",
+            "plugin-files": "^1.0",
+            "plugin-routes": "^1.0",
+            "plugin-jobs": "^1.0",
+            "plugin-events": "^1.0",
+            "job-handlers": "^1.1"
+          },
+          "platforms": [
+            "any"
+          ],
+          "permissions": {
+            "operations": [
+              "dl.resolve-target",
+              "discover.get-title-details",
+              "library.list",
+              "library.items.get",
+              "library.scan.start",
+              "library.items.delete-file",
+              "jobs.show",
+              "jobs.list",
+              "jobs.retry",
+              "jobs.cancel",
+              "scrape.show"
+            ],
+            "paths": [
+              {
+                "path": "/app/models/torrent-ner",
+                "mode": "read"
+              }
+            ],
+            "network": true,
+            "callbacks": [],
+            "events": []
+          },
+          "web": true,
+          "dependencies": null,
+          "artifacts": [
+            {
+              "platform": "any",
+              "filename": "p115-import-0.4.14.mcplugin",
+              "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/p115-import-v0.4.14/p115-import-0.4.14.mcplugin",
+              "sha256": "e276196b9d2bf40f356979f9ef37b4de5ecd8cc2622390eaa93928427f4843dc",
+              "size": 158411
+            }
+          ]
+        },
+        {
+          "version": "0.4.7",
+          "prerelease": false,
+          "released_at": "2026-10-31T06:13:35Z",
+          "yanked": null,
+          "notes": "网页批量异名改名与按目标目录批量移动；扫描只点名本作品的网盘目录，旧文件先保留、逐条确认后才清理。\n\n链接受理与识别\n\n- 115 分享链接、ed2k、磁力先持久化成受理任务，再复用 MovieClaw 自己的识别链（`dl.resolve-target`）：同批活跃任务复用，不同批次不串单；网络中断在原检查点续跑，不重新转存。\n- 执行前复查最新库存，查库失败不当作「没有」；候选冲突、无候选、TMDB 标记互相矛盾一律停下等人确认，绝不自动猜一部。\n\n转存与归位\n\n- 转存后只扫描本次作品的网盘目录（`library.scan.start` 的 `cloud_paths`），不再触发整库扫描；范围信息无效时明确停止，不悄悄降级为全库。\n- 实际视频归位从「每个文件改名一次、移动一次」改成「批量改名，再按目标作品/季目录分组批量移动」：40 集、同季、每集要改名的情形由 80 次写请求降到 2 次。每批 50 项是插件的保守分块，逐批顺序执行，不提高并发、不放开原有单账号限速。\n- 有开放平台授权时优先走 OpenAPI 批量移动；没有授权沿用网页批量移动，批量异名改名始终走网页接口（115 开放平台没有这个接口）。\n- 每次批量写请求前后按目录读取完整清单，用文件 ID、名字、体积及可用哈希逐项确认；同名、大小写冲突、外部改名、体积变化都停下，不覆盖。回执丢失不盲重发，先回查真实结果，部分成功先保存成功项再补剩余项。\n- 命名与显示语言分开：命名使用全局有效语言与库级覆盖，中英文片名分别取公开元数据的中文、英文或原名字段；没有对应语言的命名译名时明确停止，不拿英文回落冒充其他语言。\n\n库存核验与清理\n\n- 同一季集只留最大一份，SHA1 + 体积 + 名字三重核验；字幕失败保留并带检查点，只清空暂存目录里的已知残留，不删未知内容。\n- 普通转存不再自动删除旧文件：核验新文件更大后先保留旧版，记录待清理数量。清理要走独立入口，先逐项预览旧路径、体积、替代文件与宿主删除演练结果，确认具体清单后才入队（15 分钟确认票据、精确编号核对、加密快照、去重）。\n- 洗版临时名恢复与历史修名同样批量化，旧检查点继续兼容。\n\n网页工作台\n\n- 侧栏「115 入库」：提交框（与企微入口同一套受理）、转存与核验进度、失败重试与候选确认、空暂存目录清理、待清理旧文件预览与确认。\n- 看板隐藏时停止轮询、重新可见后刷新；接口失败逐步退避到最多 120 秒。短查询由 1 秒逐步退让到 10 秒，有进展即恢复频率。\n- 115 明确的 405 / 429 按限流处理并读取 `Retry-After`；安全验证文案按风控暂停，不误报成必须重新登录。\n\n安全与权限\n\n- 独立进程运行、联网；宿主操作仅 `dl.resolve-target`、`discover.get-title-details`、`library.list`、`library.items.get`、`library.scan.start`、`library.items.delete-file`（危险，仅在确认为旧文件后使用）、`jobs.show`、`jobs.list`、`jobs.retry`、`jobs.cancel`、`scrape.show`。\n- 只读申请宿主 NER 模型目录（`/app/models/torrent-ner`），经文件接口读取后在插件私有临时目录中使用，不改模型、不写媒体目录。\n- 侧栏只有「115 入库」一项，管理员可见；网页以打开它的人的身份运行。\n- 原链接、提取码与检查点加密存储；日志与报错里不出现 Cookie 与令牌。\n",
+          "changelog_url": "https://github.com/movieclaw/movieclaw-plugins/releases/tag/p115-import-v0.4.7",
+          "source_url": "https://github.com/movieclaw/movieclaw-plugins/tree/p115-import-v0.4.7/plugins/p115-import",
+          "readme": {
+            "url": "https://raw.githubusercontent.com/movieclaw/movieclaw-plugins/p115-import-v0.4.7/plugins/p115-import/README.md",
+            "sha256": "f76ddae1e52ff07f3669f81c2775c06cd4b216f1a15acdbf6171f4c8accd5a6c",
+            "size": 4975
+          },
+          "runtime": "process",
+          "sdk": "^1.0",
+          "requires": {
+            "host-ops": "^1.0",
+            "plugin-data": "^1.0",
+            "plugin-files": "^1.0",
+            "plugin-routes": "^1.0",
+            "plugin-jobs": "^1.0",
+            "plugin-callbacks": "^1.0",
+            "job-handlers": "^1.1"
+          },
+          "platforms": [
+            "any"
+          ],
+          "permissions": {
+            "operations": [
+              "dl.resolve-target",
+              "discover.get-title-details",
+              "library.list",
+              "library.items.get",
+              "library.scan.start",
+              "library.items.delete-file",
+              "jobs.show",
+              "jobs.list",
+              "jobs.retry",
+              "jobs.cancel",
+              "scrape.show"
+            ],
+            "paths": [
+              {
+                "path": "/app/models/torrent-ner",
+                "mode": "read"
+              }
+            ],
+            "network": true,
+            "callbacks": [],
+            "events": []
+          },
+          "web": true,
+          "dependencies": null,
+          "artifacts": [
+            {
+              "platform": "any",
+              "filename": "p115-import-0.4.7.mcplugin",
+              "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/p115-import-v0.4.7/p115-import-0.4.7.mcplugin",
+              "sha256": "0ee9d2c9c5c1826d616840717e07a91d218eed877c729a9ed30c549304ee4d15",
+              "size": 143600
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "p115-library",
+      "name": "115 网盘与 STRM 媒体库",
+      "summary": "115 网盘同步 STRM 媒体库，支持扫码登录、增量同步与剧集直链预取。",
+      "description": "115 网盘目录 → STRM：极速扫描（整树分页列出，5 万文件约 50 次请求）、未变化文件零写入、多并发写入、撞风控自动等待续跑。全部配置在自带网页：MovieClaw 左侧边栏「115网盘」（/apps/p115-library），保存即时生效、无需重启。",
+      "category": "library",
+      "author": {
+        "name": "Migflyway",
+        "url": "https://github.com/Migflyway"
+      },
+      "homepage": "https://github.com/movieclaw/movieclaw-plugins/tree/main/plugins/p115-library",
+      "repository": "https://github.com/movieclaw/movieclaw-plugins/tree/main/plugins/p115-library",
+      "license": "GPL-3.0-or-later",
+      "origin": "official",
+      "icon": {
+        "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/catalog/p115-library-icon-384bb17586bfb5b3.svg",
+        "sha256": "384bb17586bfb5b314efa8d8df75a9f812e4880c3f3549662e581f3737df487b",
+        "size": 268
+      },
+      "screenshots": [],
+      "deprecated": null,
+      "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=p115-library",
+      "downloads": 15,
+      "latest": "2.8.3",
+      "latest_stable": "2.8.3",
+      "versions": [
+        {
+          "version": "2.8.3",
+          "prerelease": false,
+          "released_at": "2026-11-03T10:03:03Z",
+          "yanked": null,
+          "notes": "- 修复：极速扫描时目录查询失败（如 115 风控返回 HTTP 405、网络异常）被误判为「目录已删除」，开启清理时会删掉该目录已生成的 STRM；现在本轮只跳过该目录且不做清理。\n- 修复：逐目录扫描的断点在同步完整跑完后仍保留，导致下次全量几乎跳过所有目录，开启清理时还会误删它们的 STRM；现在断点只用于续传中断的同步，完整跑完后自动清除，续传那一轮也不做清理。\n- 115 风控常见的 HTTP 405 改为等待冷却后自动重试，与 429/5xx 一致。\n- 控制台同步状态区的错误信息、限速原因等文字改为转义显示，不再按 HTML 解析。\n",
+          "changelog_url": "https://github.com/movieclaw/movieclaw-plugins/releases/tag/p115-library-v2.8.3",
+          "source_url": "https://github.com/movieclaw/movieclaw-plugins/tree/p115-library-v2.8.3/plugins/p115-library",
+          "readme": {
+            "url": "https://raw.githubusercontent.com/movieclaw/movieclaw-plugins/p115-library-v2.8.3/plugins/p115-library/README.md",
+            "sha256": "cedf0ed1792753319379e4ab92ab3301e088ac230056859d6305e83f79469a3b",
+            "size": 51676
+          },
+          "runtime": "process",
+          "sdk": "^1.0",
+          "requires": {
+            "host-ops": "^1.0",
+            "plugin-data": "^1.0",
+            "plugin-files": "^1.0",
+            "plugin-routes": "^1.0"
+          },
+          "platforms": [
+            "any"
+          ],
+          "permissions": {
+            "operations": [
+              "library.scan.start",
+              "library.list"
+            ],
+            "paths": [
+              {
+                "path": "library",
+                "mode": "rw"
+              }
+            ],
+            "network": true,
+            "callbacks": [],
+            "events": []
+          },
+          "web": true,
+          "dependencies": null,
+          "artifacts": [
+            {
+              "platform": "any",
+              "filename": "p115-library-2.8.3.mcplugin",
+              "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/p115-library-v2.8.3/p115-library-2.8.3.mcplugin",
+              "sha256": "fbf154556d48b57ad23476cd5900fb6f0b9225309ff8c97b62d9e4fcffbba26d",
+              "size": 339494
+            }
+          ]
+        },
+        {
+          "version": "2.8.2",
+          "prerelease": false,
+          "released_at": "2026-11-01T08:17:47Z",
+          "yanked": null,
+          "notes": "- 将使用说明加入网页控制台，提供五步配置流程、页面跳转和常见问题。\n- 首次安装且未配置同步目录时，默认显示使用说明；支持 `#guide` 直达。\n- 全量同步页增加完整使用说明入口，明确必须先新建媒体库并指定 STRM 目录。\n- 保留 115 扫码登录、全量与增量同步、断点恢复、附属文件同步及后续剧集直链预取功能。\n\n本版源码来自 `p115-library-2.8.2-movieclaw-v0.35.0.mcplugin`，原始目标宿主为 MovieClaw v0.35.0。详细历史与原包验证记录见 README.md 和 VERIFICATION.md。\n",
+          "changelog_url": "https://github.com/movieclaw/movieclaw-plugins/releases/tag/p115-library-v2.8.2",
+          "source_url": "https://github.com/movieclaw/movieclaw-plugins/tree/p115-library-v2.8.2/plugins/p115-library",
+          "readme": {
+            "url": "https://raw.githubusercontent.com/movieclaw/movieclaw-plugins/p115-library-v2.8.2/plugins/p115-library/README.md",
+            "sha256": "147867b2170e9ca85987667566da8a8f1050446584e91cf2a8347c69501b728e",
+            "size": 51001
+          },
+          "runtime": "process",
+          "sdk": "^1.0",
+          "requires": {
+            "host-ops": "^1.0",
+            "plugin-data": "^1.0",
+            "plugin-files": "^1.0",
+            "plugin-routes": "^1.0"
+          },
+          "platforms": [
+            "any"
+          ],
+          "permissions": {
+            "operations": [
+              "library.scan.start",
+              "library.list"
+            ],
+            "paths": [
+              {
+                "path": "library",
+                "mode": "rw"
+              }
+            ],
+            "network": true,
+            "callbacks": [],
+            "events": []
+          },
+          "web": true,
+          "dependencies": null,
+          "artifacts": [
+            {
+              "platform": "any",
+              "filename": "p115-library-2.8.2.mcplugin",
+              "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/p115-library-v2.8.2/p115-library-2.8.2.mcplugin",
+              "sha256": "7502e3b5b9431ee36d2d6de0a5772f238df00cb56b693532e8ee7a457b68dbb3",
+              "size": 336947
+            }
+          ]
+        }
+      ]
+    },
+    {
       "id": "platform-discovery",
       "name": "映屿",
       "summary": "按账号同步片味的海报墙、媒体库录像厅和平台发现；支持库存播放入口、选季订阅、完整全屏屏保与有限海报缓存。",
@@ -1082,7 +1881,7 @@
       "screenshots": [],
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=platform-discovery",
-      "downloads": 26,
+      "downloads": 31,
       "latest": "0.2.1",
       "latest_stable": "0.2.1",
       "versions": [
@@ -1273,6 +2072,88 @@
       ]
     },
     {
+      "id": "playback-cleanup",
+      "name": "续播进度清理",
+      "summary": "播放结束后自动清掉选定库、选定成员的续播进度，并从「接下来继续」隐藏（需新版宿主）；不动已看与收藏；默认只预览，可撤销。",
+      "description": "选中的成员在选中的媒体库里播放结束后，延迟几十秒自动清掉续播进度（只清 position_ms，不动已看 / 收藏 / 播放次数）；可选每小时兜底扫描，默认只预览，可撤销。",
+      "category": "library",
+      "author": {
+        "name": "Migflyway",
+        "url": "https://github.com/Migflyway"
+      },
+      "homepage": "https://github.com/movieclaw/movieclaw-plugins/tree/main/plugins/playback-cleanup",
+      "repository": "https://github.com/movieclaw/movieclaw-plugins/tree/main/plugins/playback-cleanup",
+      "license": "MIT",
+      "origin": "official",
+      "icon": {
+        "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/catalog/playback-cleanup-icon-550615c2f640c5c1.svg",
+        "sha256": "550615c2f640c5c19356fd003bd9f36049325f78b29036aceb883e2d30df52fd",
+        "size": 534
+      },
+      "screenshots": [],
+      "deprecated": null,
+      "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=playback-cleanup",
+      "downloads": 6,
+      "latest": "0.1.1",
+      "latest_stable": "0.1.1",
+      "versions": [
+        {
+          "version": "0.1.1",
+          "prerelease": false,
+          "released_at": "2026-11-06T02:12:19Z",
+          "yanked": null,
+          "notes": "- 支持无 TMDB / IMDb 编号的本地条目与「其他」视频库：没有外部编号的条目只凭条目 id + 类型写回\n  （不再跳过成「无 TMDB/IMDb」）；读 catalog 时带 `kinds=movie,tv,video`，「其他」库的 `video` 条目也能清，\n  按电影处理（单一 0/0 单元）；播放结束事件也接受 `video`。有编号的条目照旧带上吻合的编号。\n- 需要宿主含 local-null sync 补丁（后续正式版）。在旧 0.46.0 上：catalog 不认 `kinds`，插件自动退回只看\n  电影 / 剧集；对无编号条目的写回仍会回「身份不符」（mismatch），照实显示，不算清掉。\n- 媒体库选择里「其他」视频库不再标成不建议。\n",
+          "changelog_url": "https://github.com/movieclaw/movieclaw-plugins/releases/tag/playback-cleanup-v0.1.1",
+          "source_url": "https://github.com/movieclaw/movieclaw-plugins/tree/playback-cleanup-v0.1.1/plugins/playback-cleanup",
+          "readme": {
+            "url": "https://raw.githubusercontent.com/movieclaw/movieclaw-plugins/playback-cleanup-v0.1.1/plugins/playback-cleanup/README.md",
+            "sha256": "7dd97652a5fdf4eac68220abd9cb771edf597bcc1ebb6160df7acc1f4d9b4d37",
+            "size": 4896
+          },
+          "runtime": "process",
+          "sdk": "^1.0",
+          "requires": {
+            "scheduled-tasks": "^1.0",
+            "plugin-data": "^1.0",
+            "plugin-routes": "^1.0",
+            "kernel/durable-events": "^1.0",
+            "playback.stopped": "^1.1",
+            "playback.completed": "^1.1"
+          },
+          "platforms": [
+            "any"
+          ],
+          "permissions": {
+            "operations": [
+              "members.list",
+              "library.list",
+              "library.items.list",
+              "playback.sync.catalog",
+              "playback.sync.state"
+            ],
+            "paths": [],
+            "network": false,
+            "callbacks": [],
+            "events": [
+              "playback.stopped",
+              "playback.completed"
+            ]
+          },
+          "web": true,
+          "dependencies": null,
+          "artifacts": [
+            {
+              "platform": "any",
+              "filename": "playback-cleanup-0.1.1.mcplugin",
+              "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/playback-cleanup-v0.1.1/playback-cleanup-0.1.1.mcplugin",
+              "sha256": "6e3ba2024f9bccece2f8b11640ba351eddb9d10a5b6089a9c3cd02e2c770f35a",
+              "size": 43177
+            }
+          ]
+        }
+      ]
+    },
+    {
       "id": "pt-keepalive",
       "name": "PT 站点保活",
       "summary": "PT 站点保活：借宿主登录态定时访问已配置站点、尝试签到、刷新最后活跃时间，凭据失效主动告警。",
@@ -1290,10 +2171,57 @@
       "screenshots": [],
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=pt-keepalive",
-      "downloads": 14,
-      "latest": "0.2.3",
-      "latest_stable": "0.2.3",
+      "downloads": 45,
+      "latest": "0.2.4",
+      "latest_stable": "0.2.4",
       "versions": [
+        {
+          "version": "0.2.4",
+          "prerelease": false,
+          "released_at": "2026-11-07T13:06:50Z",
+          "yanked": null,
+          "notes": "修 issue #58：失败通知写成「PT 保活日报：0 站在线 / 在线 0 站……」容易被读成站点集体\n下线，也没有一句话说可能原因，用户判断不了要不要重新登录。\n\n- **失败行按错误类型附一句可能原因**：连接超时 / 无法连接 →「可能是临时网络波动，\n  并非账号失效」；登录或 Cookie 失效 →「需要重新登录」；站点返回错误 →「站点暂时异常」。\n  签名轮换、限流、插件自身异常这些 detail 已说明白的，不再追加笼统提示。\n  分类按插件自己产出的错误措辞归（`state.failure_cause`，纯函数、有单测）。\n- **失败行变短**：网络类只写短原因（「连接超时」「无法连接站点」），不再把异常原文整段\n  搬进通知；重试说明从「（本轮已重试 3 次仍失败）」改为「，已自动重试 3 次」，连续轮数\n  写作「，已连续 N 轮」——重试轮数改记在 `SiteResult.retries` / 状态字段上（结构化），\n  不再拼进 detail。完整异常原文仍在「设置 → 插件」状态页与日志里（status 路由新增\n  `retries` 字段）。\n- **标题不再让「0 站在线」打头**：日报标题模板改用插件算好的 `headline` 字段——\n  有失败是「PT 保活日报：失败 N 站，在线 M 站」，没有失败才是「M 站在线」。\n  正文汇总同理，失败时「失败 N 站」打头。\n- **连续失败告警正文只放失败行**：标题已说明「有站点连续失败」，不再重复汇总数字。\n- 不说「下次检查时间」：周期在「设置 → 定时任务」里可改，插件读不到实际排期，\n  写了就可能错。\n",
+          "changelog_url": "https://github.com/movieclaw/movieclaw-plugins/releases/tag/pt-keepalive-v0.2.4",
+          "source_url": "https://github.com/movieclaw/movieclaw-plugins/tree/pt-keepalive-v0.2.4/plugins/pt-keepalive",
+          "readme": {
+            "url": "https://raw.githubusercontent.com/movieclaw/movieclaw-plugins/pt-keepalive-v0.2.4/plugins/pt-keepalive/README.md",
+            "sha256": "fe9c3a9551fe20c625bf311089d985db10dac45dc69e37ad7de213d7ef1d83ba",
+            "size": 10713
+          },
+          "runtime": "process",
+          "sdk": "^1.0",
+          "requires": {
+            "scheduled-tasks": "^1.0",
+            "plugin-events": "^1.0",
+            "plugin-data": "^1.0",
+            "plugin-routes": "^1.0"
+          },
+          "platforms": [
+            "any"
+          ],
+          "permissions": {
+            "operations": [
+              "site.list",
+              "site.catalog",
+              "site.proxy.request"
+            ],
+            "paths": [],
+            "network": true,
+            "callbacks": [],
+            "events": []
+          },
+          "web": false,
+          "dependencies": null,
+          "artifacts": [
+            {
+              "platform": "any",
+              "filename": "pt-keepalive-0.2.4.mcplugin",
+              "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/pt-keepalive-v0.2.4/pt-keepalive-0.2.4.mcplugin",
+              "sha256": "139f00585b180c548aa5ab164adc82ce9d5f1e125c3bf99f582b0b6ebd178264",
+              "size": 73523
+            }
+          ]
+        },
         {
           "version": "0.2.3",
           "prerelease": false,
@@ -1412,7 +2340,7 @@
       "screenshots": [],
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=pt-site-pack",
-      "downloads": 39,
+      "downloads": 52,
       "latest": "0.2.1",
       "latest_stable": "0.2.1",
       "versions": [
@@ -1640,7 +2568,7 @@
       "id": "seed-hub",
       "name": "保种管家",
       "summary": "自动转种 + IYUU 辅种 + 死种清理，保种三件事一个插件全管。",
-      "description": "自动转种 + IYUU 自动辅种 + 保活守护，一个插件全管。转种：把源下载器已完成的种搬到目标下载器继续做种——读磁盘种子文件（<info_hash>.torrent），任意版本的 qBittorrent / Transmission 都能当源，qB ≥ 4.5 再加 WebUI 导出兜底；路径换算直接用内核里已配的下载器路径映射。辅种：已完成的种拿去 IYUU 匹配其他站点，经内核 dl.submit 带站点登录态取种（插件碰不到站点 Cookie），沿用原种保存路径；取种链接先用站点搜索核对真实地址，IYUU 模板链接用学到的站点凭据回填后兜底。守护：站点已删种 / 数据丢失的种自动清理（MovieClaw 主种与保护标签永不碰，只删任务不删文件）。左侧栏「保种管家」一页三标签：概览、待清理、运行日志；三个定时任务的周期在「设置 → 定时任务」可调。",
+      "description": "自动转种 + IYUU 自动辅种 + 保活守护，一个插件全管。转种：把源下载器（如 qB）已完成的种搬到目标下载器（如 TR）继续保种（读磁盘种子文件，任意版本 qB/TR 都能当源；WebUI 导出兜底），路径映射用内核已配的；加种后还会持续校验目标结果，校验失败的空壳任务自动清掉。辅种：已完成种拿去 IYUU 匹配其他站点，内核带站点登录态取种（插件碰不到 Cookie），沿用原种保存路径；站点标签能分清主种/辅种与来源。守护：站点已删种 / 数据丢失的种自动清理，MovieClaw 主种里的空壳会先用内核删种预演判断——会被订阅重下的一律保留，绝不删文件。删片联动：媒体库里删片或清空回收站，对应的下载任务立刻停（还供着别的文件、有 H&R 风险、会牵动订阅重下的一律保留）。左侧栏「保种管家」一页：概览、待清理、运行日志；周期在「定时任务」可调；每轮结果可作为事件被 Webhook / 别的插件订阅。",
       "category": "downloader",
       "author": {
         "name": "DongShu",
@@ -1658,10 +2586,68 @@
       "screenshots": [],
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=seed-hub",
-      "downloads": 6,
-      "latest": "1.0.0",
-      "latest_stable": "1.0.0",
+      "downloads": 11,
+      "latest": "1.1.0",
+      "latest_stable": "1.1.0",
       "versions": [
+        {
+          "version": "1.1.0",
+          "prerelease": false,
+          "released_at": "2026-11-13T02:08:07Z",
+          "yanked": null,
+          "notes": "在 1.0.0 的三个引擎上加「转完能收尾、删片能联动、跑完能被别的功能看见」。\n\n转种\n\n- 校验编排升级：加种后持续盯目标下载器，以目标自己的判断为准（本地报错 / 进度 100% /\n  超时）。本地报错且重下就能恢复的任务自动清掉，不再让空壳任务堆在清单里；\n  「分片损坏」这类删了就找不回来的只告警，不代劳。\n- 扫描改为直连下载器取「已完成」清单：内核的任务视图只显示未完成任务与入库收尾中的任务，\n  已完成的外部种会被隐藏，以前按它扫会永远扫不到东西。\n- 站点标签（MP 风格）：按种子文件里的 tracker 域名补一条「站点/名字」，配合转种 / 辅种标签，\n  一眼分清主种、辅种和来源站。\n- 删源安全线：MovieClaw 投递的种（订阅 / 手动下载）默认跳过，避免删掉后订阅判定缺资源又重下。\n\n辅种\n\n- IYUU 接口修复：sid_sha1 先报后用（报「站点哈希值」错时自动重报）、限流退避重试、\n  时间戳随重试刷新、info_hash 分批（每批 200）。\n- 取种链接三级策略：按发布名在目标站搜索精确命中 → 名称模糊命中 → IYUU 模板链接回填\n  站点凭据兜底（模板里的 `{passkey}` 保留到凭据库回填这一步，不再提前剥掉）。\n- 台账：成功辅过的按源种分组，逐条可删（顺带从下载器移除该任务，不会再自动加回）；\n  已在做种但台账没有的历史辅种自动补录。\n- 站点冷却：单站连续失败自动冷却（超时 1 小时、要凭据 / 种子已删 24 小时），不拖住整轮。\n\n保活守护\n\n- 判死口径收紧：全部真实 tracker 都报 `not registered` / `torrent banned` 才算站点已删种；\n  TR 本地 `No data found` 且校验未过才算数据丢失；「分片损坏」只告警、建议重新校验。\n- 主种空壳处理：MovieClaw 主种的数据已不在原位时，先用内核删种预演判断——会被订阅\n  重下的一律保留，只是空壳的才清掉。\n- 保护标签（默认「留」「保留」）与 MovieClaw 主种永不碰；只删任务不删文件；\n  默认「只报告不删除」。\n\n删片联动（新）\n\n- 监听媒体库的删片与清空回收站（可靠事件，按投递 id 幂等）：删片后立刻把对应的下载任务\n  从下载器里移除，不用等守护下一轮。\n- 按媒体库文件 id 反查来源任务，三道安全线任一命中就保留：下载器配置已删除、\n  这个种还供着库里别的文件、投递时有 H&R 考核风险；主种额外过一遍内核删种预演。\n- 两个开关：删片后自动停种（默认开）；停种时同时删数据文件（默认关，只留孤立文件）。\n\n与系统其它能力打通（新）\n\n- 三个插件事件：转种完成 / 辅种完成 / 保活守护完成，Webhook 和别的插件都能订阅。\n- 两条通知模板（转种完成、守护清理），默认关，想推到手机 / IM 去「设置 → 通知」打开。\n- 健康上报：常驻任务连续失败会显示成插件异常，恢复后自动转好，不用盯着日志找。\n\n界面\n\n- 左侧栏「保种管家」一页三标签：概览（转种 / 辅种 / 守护三张卡 + 配置自检 + 最近报告）、\n  待清理（完整候选表，比报告里的明细全）、运行日志（只显示本插件的日志，按级别过滤、\n  可清空、跨重启保留）。\n- PC 端三张卡同一行、高度对齐；手机端卡片式重排；配色跟随主题变量；按钮与文字不再留大空隙。\n- 新增 mclaw 命令：`status`、`run`、`logs`、`sweep-candidates`、`transfer-scan`、\n  `verify-check`、`reseed-ledger`、`reseed-ledger-delete`、`cooldown-clear`、\n  `credentials`、`credentials-refresh`、`sites`。\n\n权限与契约\n\n- 新增宿主操作：`dl.file-sources.list`（删片停种反查来源任务）、`site.proxy.request`\n  （危险：借宿主登录态打开站点详情页，解析真实取种链接，凭据不出宿主）。\n- 新增契约：`download.completed`、`library.ingest.completed`、`library.file.deleted`、\n  `library.file.purged`、`kernel/durable-events`、`plugin-events`、`plugin-health`。\n",
+          "changelog_url": "https://github.com/movieclaw/movieclaw-plugins/releases/tag/seed-hub-v1.1.0",
+          "source_url": "https://github.com/movieclaw/movieclaw-plugins/tree/seed-hub-v1.1.0/plugins/seed-hub",
+          "readme": {
+            "url": "https://raw.githubusercontent.com/movieclaw/movieclaw-plugins/seed-hub-v1.1.0/plugins/seed-hub/README.md",
+            "sha256": "6128a4a06af985d1b1fcf67cad18d0d23a7e297ee39d24998673fa6fb07eab18",
+            "size": 10156
+          },
+          "runtime": "process",
+          "sdk": "^1.0",
+          "requires": {
+            "scheduled-tasks": "^1.0",
+            "plugin-files": "^1.0",
+            "download.completed": "^2.0",
+            "library.ingest.completed": "^1.0",
+            "library.file.deleted": "^2.0",
+            "library.file.purged": "^2.0",
+            "kernel/durable-events": "^1.0",
+            "plugin-events": "^1.0",
+            "plugin-health": "^1.0"
+          },
+          "platforms": [
+            "any"
+          ],
+          "permissions": {
+            "operations": [
+              "dl.tasks",
+              "dl.submit",
+              "dl.list",
+              "dl.file-sources.list",
+              "dl.torrent.delete",
+              "site.list",
+              "site.show",
+              "search.torrents",
+              "site.proxy.request"
+            ],
+            "paths": [],
+            "network": true,
+            "callbacks": [],
+            "events": []
+          },
+          "web": true,
+          "dependencies": null,
+          "artifacts": [
+            {
+              "platform": "any",
+              "filename": "seed-hub-1.1.0.mcplugin",
+              "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/seed-hub-v1.1.0/seed-hub-1.1.0.mcplugin",
+              "sha256": "560155ee93193a697dbcfa2b676b1b21105320cc51402f0e13fd2b9bcf96b3d8",
+              "size": 90091
+            }
+          ]
+        },
         {
           "version": "1.0.0",
           "prerelease": false,
@@ -1731,7 +2717,7 @@
       "screenshots": [],
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=seed-scheduler",
-      "downloads": 12,
+      "downloads": 16,
       "latest": "1.1.0",
       "latest_stable": "1.1.0",
       "versions": [
@@ -1819,7 +2805,7 @@
       "screenshots": [],
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=strategy-linkage",
-      "downloads": 5,
+      "downloads": 7,
       "latest": "1.0.0",
       "latest_stable": "1.0.0",
       "versions": [
@@ -1906,10 +2892,73 @@
       "screenshots": [],
       "deprecated": null,
       "feedback_url": "https://github.com/o1xhack/movieclaw-trakt/issues/new",
-      "downloads": 12,
-      "latest": "0.3.0",
-      "latest_stable": "0.3.0",
+      "downloads": 17,
+      "latest": "0.4.0",
+      "latest_stable": "0.4.0",
       "versions": [
+        {
+          "version": "0.4.0",
+          "prerelease": false,
+          "released_at": "2026-11-01T06:09:07Z",
+          "yanked": null,
+          "notes": "- Default foreground history creation to incremental sync, reusing the last successful scan cutoff per member, account binding and direction, including pre-upgrade batches. Add explicit full-scan buttons and show the selected range in history/details. Failed or cancelled tasks never advance the baseline.\n- Fetch incremental Trakt history from the boundary UTC minute; retain receipt deduplication. Full scans bypass unchanged-activity caching, and changed local holdings trigger a full remote reconciliation. Local catalog reads remain paginated because the host has no change cursor; backdated remote additions require an explicit full scan.\n",
+          "changelog_url": "https://github.com/movieclaw/movieclaw-plugins/releases/tag/trakt-sync-v0.4.0",
+          "source_url": "https://github.com/movieclaw/movieclaw-plugins/tree/trakt-sync-v0.4.0/plugins/trakt-sync",
+          "readme": {
+            "url": "https://raw.githubusercontent.com/movieclaw/movieclaw-plugins/trakt-sync-v0.4.0/plugins/trakt-sync/README.md",
+            "sha256": "24df465201ccf8d4243ba236ee7ee03f9486e548e8f5ef1bbca5635c27a3a503",
+            "size": 6673
+          },
+          "runtime": "process",
+          "sdk": "^1.0",
+          "requires": {
+            "playback.started": "^2.0",
+            "playback.progress": "^1.0",
+            "playback.stopped": "^1.1",
+            "playback.completed": "^1.1",
+            "plugin-data": "^1.0",
+            "plugin-routes": "^1.0",
+            "plugin-health": "^1.0",
+            "kernel/durable-events": "^1.0",
+            "playback.marked_played": "^1.0",
+            "playback.marked_unplayed": "^1.0",
+            "library.item.favorited": "^2.0"
+          },
+          "platforms": [
+            "any"
+          ],
+          "permissions": {
+            "operations": [
+              "library.list",
+              "library.items.get",
+              "playback.sync.catalog",
+              "playback.sync.import"
+            ],
+            "paths": [],
+            "network": true,
+            "callbacks": [],
+            "events": [
+              "playback.started",
+              "playback.progress",
+              "playback.stopped",
+              "playback.completed",
+              "playback.marked_played",
+              "playback.marked_unplayed",
+              "library.item.favorited"
+            ]
+          },
+          "web": true,
+          "dependencies": null,
+          "artifacts": [
+            {
+              "platform": "any",
+              "filename": "trakt-sync-0.4.0.mcplugin",
+              "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/trakt-sync-v0.4.0/trakt-sync-0.4.0.mcplugin",
+              "sha256": "e0227f7116261e20e0eb8abe5887f329dc6f3763eb645b9e08178c9fa72934ed",
+              "size": 127001
+            }
+          ]
+        },
         {
           "version": "0.3.0",
           "prerelease": false,
@@ -2141,7 +3190,7 @@
       "screenshots": [],
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=watch-friends",
-      "downloads": 22,
+      "downloads": 26,
       "latest": "0.2.1",
       "latest_stable": "0.2.1",
       "versions": [

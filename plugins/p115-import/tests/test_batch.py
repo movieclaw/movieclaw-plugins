@@ -9,7 +9,7 @@ from movieclaw_sdk.jobs import JobBlocked, JobCancelled, JobRetry
 import p115api as api
 import p115batch as batch
 import p115flow as flow
-import test_flow as base
+from . import test_flow as base
 
 
 class MemoryPan(base.Pan):

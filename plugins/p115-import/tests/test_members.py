@@ -8,7 +8,7 @@ import p115board as board
 import p115requests as requests
 import p115flow as flow
 import p115_import as plugin
-from test_flow import Store
+from .test_flow import Store
 
 
 class MemberSharing(unittest.IsolatedAsyncioTestCase):

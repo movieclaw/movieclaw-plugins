@@ -9,7 +9,7 @@ from movieclaw_sdk.jobs import JobBlocked, JobRetry
 import p115api as api
 import p115probe as probe
 import p115_import as plugin
-from test_flow import Store, Context, Ops
+from .test_flow import Store, Context, Ops
 import p115flow as flow
 
 

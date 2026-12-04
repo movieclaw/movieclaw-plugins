@@ -15,7 +15,7 @@ import p115compat as compat
 import p115cleanup as cleanup
 import p115flow as flow
 import p115_import as plugin
-import test_flow as base
+from . import test_flow as base
 Store, Context, plan = base.Store, base.Context, base.plan
 
 

@@ -9,7 +9,7 @@ import p115_import as p
 import p115notify as n
 import p115requests as rq
 from movieclaw_sdk.jobs import JobRef
-from test_flow import Store, Context
+from .test_flow import Store, Context
 
 
 class SystemNotice(unittest.IsolatedAsyncioTestCase):

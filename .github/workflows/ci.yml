@@ -28,10 +28,11 @@ permissions:
   contents: read
 
 env:
-  # MovieClaw v0.44.0: includes playback stopped/completed contracts 1.1
+  # MovieClaw v0.50.0: adds library.items.segments / library.segments.updated
+  # (needed by trim-media) and keeps playback stopped/completed contracts 1.1
   # (movieclaw/MovieClaw#1063) required by trakt-sync 0.3.0.
   # Do not float this to a branch tip.
-  MOVIECLAW_REF: 2a6e6d2a58129a305e53f78639e7dafd82a1ec82
+  MOVIECLAW_REF: 4afc18515964c89de8e38f71cdc77c40515710ed
   # Shipped with every server release from the one after v0.39.0.
   HOST_CONSTRAINTS_URL: https://github.com/movieclaw/MovieClaw/releases/latest/download/host-constraints.txt
 
@@ -121,7 +122,10 @@ jobs:
             python3 "$checker" "$dir"
             # Reference copies under example/<id>/ (UPSTREAM.json) have no
             # tests/ on purpose. Do not point this at MovieClaw's own tests/.
-            if [ -d "${dir}/tests" ]; then
+            if [ -f "${dir}/pytest.ini" ]; then
+              python3 -m pip install 'pytest>=8.4,<9' 'pytest-asyncio>=1.1,<2'
+              python3 -m pytest -c "${dir}/pytest.ini" "${dir}/tests" -v
+            elif [ -d "${dir}/tests" ]; then
               python3 -m unittest discover -s "${dir}/tests" -t "$dir" -v
             fi
             echo "::endgroup::"
