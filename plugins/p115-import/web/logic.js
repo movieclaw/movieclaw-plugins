@@ -50,9 +50,14 @@ const ED2K = /ed2k:\/\/\|file\|[^|]+\|\d+\|[a-f0-9]{32}\|?/i;
 const MAGNET = /magnet:\?[^\s，。；、<>）)\]】]+/i;
 
 function classifyInput(text) {
-  const value = String(text || "");
+  const value = String(text || "").replace(/[\u200B-\u200D\uFEFF]/g, "");
   if (!value.trim()) return "empty";
-  if (!SHARE.test(value) && !ED2K.test(value) && !MAGNET.test(value)) return "invalid";
+  // 接受后端支持的完整分享链接、纯分享码/分享码-提取码，以及磁力与电驴。
+  // 中文冒号和前后空白常见于一键复制；后端负责最终解析，页面只判断是否值得提交。
+  const shareCode = /^\/?[A-Za-z0-9]+(?:\s*[-—－]\s*[A-Za-z0-9]{2,12})?\/?$/;
+  const bareDomain = /^(?:[a-z0-9-]+\.)?115(?:cdn)?\.com\/s\/[A-Za-z0-9]+/i;
+  if (!SHARE.test(value) && !bareDomain.test(value.trim()) && !shareCode.test(value.trim())
+      && !ED2K.test(value) && !MAGNET.test(value)) return "invalid";
   return "link";
 }
 
@@ -116,8 +121,9 @@ function submitState(text, preview) {
   return {
     kind,
     disabled: kind !== "link",
-    hint: kind === "empty" ? "" : kind === "invalid"
-      ? "只认 115 分享链接 / 电驴 / 磁力链接，多条可分行粘贴" : "",
+    hint: kind === "empty" ? "粘贴 115 分享链接、磁力或电驴链接后即可提交"
+      : kind === "invalid" ? "没有识别到有效链接，请检查是否复制完整"
+      : "已识别链接，可以提交入库",
     action: preview ? "preview" : "apply",
   };
 }
@@ -177,7 +183,7 @@ if (typeof module !== "undefined" && module.exports) Object.assign(module.export
 /* 设置工作台：只提交发生变化的字段，不触碰已保留的历史配置。 */
 function settingsChanges(original, current) {
   const previous = original || {}, now = current || {}, changes = {};
-  const keys = ["app_id", "login_app", "offline_enabled", "offline_retry", "wecom_entry", "dry_run"];
+  const keys = ["app_id", "login_app", "offline_enabled", "offline_retry", "dry_run"];
   for (const key of keys) if (now[key] !== previous[key]) changes[key] = now[key];
   return { changes, error: "" };
 }

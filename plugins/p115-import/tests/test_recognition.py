@@ -1,12 +1,14 @@
-"""只读识别回归：真实本体名称模型 + 模拟宿主接口；不登录、不转存、不删文件。"""
+"""只读识别回归：复用本体解析库，模拟宿主接口和模型文件权限；不登录、不转存、不删文件。"""
 
 import asyncio
 import logging
 import os
 import unittest
 from copy import deepcopy
+from io import BytesIO
+from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, call, patch
 
 import p115recognition as r
 import p115_import as plugin
@@ -172,6 +174,42 @@ class ResolveTests(unittest.IsolatedAsyncioTestCase):
         result=await self.resolve("分享",["重名.2020.1080p.mkv"],ops=FakeOps({("重名",2020,"movie"):ambiguous(*rows)}))
         self.assertEqual(result["status"],"ambiguous")
         self.assertEqual(len(result["candidates"]),2)
+
+    async def test_confirmed_id_disambiguates_same_title_filename(self):
+        rows=[{"kind":"movie","tmdb_id":1,"title":"奥德赛","year":2026},
+              {"kind":"movie","tmdb_id":2,"title":"奥德赛","year":2026}]
+        ops=FakeOps({("奥德赛",2026,"movie"):ambiguous(*rows),
+                     ("The Odyssey",2026,"movie"):ambiguous(*rows)},
+                    {"tmdb:movie:1":{"title":"奥德赛","release_year":2026}})
+        result=await self.resolve("分享",["The.Odyssey.2026.1080p.mkv"],
+                                  body(tmdb_id=1,kind="movie"),ops=ops)
+        self.assertEqual((result["status"],result["tmdb_id"]),("ready",1))
+        self.assertTrue(any(p.get("title")=="The Odyssey" and p.get("selected_tmdb_id")==1
+                            for _,p in ops.calls))
+
+    async def test_confirmation_does_not_override_other_identified_movie(self):
+        rows=[{"kind":"movie","tmdb_id":1,"title":"奥德赛","year":2026},
+              {"kind":"movie","tmdb_id":2,"title":"奥德赛","year":2026}]
+        ops=FakeOps({("奥德赛",2026,"movie"):ambiguous(*rows),
+                     ("The Odyssey",2026,"movie"):ambiguous(*rows),
+                     ("Inception",2010,"movie"):hit(3,"盗梦空间",2010,"movie")},
+                    {"tmdb:movie:1":{"title":"奥德赛","release_year":2026}})
+        result=await self.resolve("分享",["The.Odyssey.2026.mkv","Inception.2010.mkv"],
+                                  body(tmdb_id=1,kind="movie"),ops=ops)
+        self.assertEqual(result["status"],"ambiguous")
+        self.assertIn("不同作品",result["message"])
+
+    async def test_confirmation_not_applied_when_candidate_missing(self):
+        rows=[{"kind":"movie","tmdb_id":2,"title":"别的片","year":2026},
+              {"kind":"movie","tmdb_id":3,"title":"别的片","year":2026}]
+        ops=FakeOps({("奥德赛",2026,"movie"):hit(1,"奥德赛",2026,"movie"),
+                     ("Other Film",2026,"movie"):ambiguous(*rows)},
+                    {"tmdb:movie:1":{"title":"奥德赛","release_year":2026}})
+        result=await self.resolve("分享",["Other.Film.2026.mkv"],
+                                  body(tmdb_id=1,kind="movie"),ops=ops)
+        self.assertNotEqual(result["status"],"ready")
+        self.assertFalse(any(p.get("title")=="Other Film" and p.get("selected_tmdb_id")
+                             for _,p in ops.calls))
 
     async def test_no_year_unique_candidate_reverified_by_host(self):
         rows=[{"kind":"tv","tmdb_id":290193,"title":"鼠惑","year":2026}]
@@ -349,15 +387,37 @@ class BuildPlanTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["items"][0]["source"],"ed2k")
         self.assertEqual([name for name,_ in ops.calls],["dl.resolve-target"])
 
-    async def test_bare_magnet_needs_user_identity_not_hallucination(self):
+    async def test_bare_magnet_defers_to_real_filename_not_hallucination(self):
         ctx, ops = self.setup_context()
         pan=SimpleNamespace(open_login=AsyncMock(return_value={"authorized":True}))
         offline=[plugin.api.OfflineItem(url="magnet:?xt=urn:btih:"+"a"*40,info_hash="a"*40,kind="magnet")]
-        with patch.object(plugin,"_core_parser",SimpleNamespace(ensure=AsyncMock())):
+        staging={"library_id":9,"library_name":"电影","cloud_account_id":1,"cloud_root_id":"root","cloud_root_path":"电影"}
+        with patch.object(plugin,"_core_parser",SimpleNamespace(ensure=AsyncMock())), \
+             patch.object(plugin.probe,"choose_staging",AsyncMock(return_value=staging)):
             result=await plugin._offline_plan(ctx,pan,ops,offline,plugin.PlanBody(link=offline[0].url))
-        self.assertEqual(result["status"],"not_found")
+        self.assertEqual(result["status"],"deferred")
+        self.assertEqual(result["cloud_root_id"],"root")
+        self.assertEqual(result["probe_items"][0]["name"],"")
         self.assertEqual(result["receive_ids"],[])
         self.assertEqual(ops.calls,[])
+
+    async def test_deferred_probe_keeps_host_verified_identity(self):
+        ctx, ops = self.setup_context()
+        pan = SimpleNamespace(open_login=AsyncMock(return_value={"authorized": True}))
+        offline = [plugin.api.OfflineItem(
+            url="magnet:?xt=urn:btih:" + "a" * 40,
+            name="Mousetrap.2026.S01E01.2160p.mkv", size=1000,
+            info_hash="a" * 40, kind="magnet")]
+        request = plugin.PlanBody(link=offline[0].url, tmdb_id=290193, kind="tv")
+        request._deferred_recognition = True
+        request._probe_resolved = hit()
+        with patch.object(plugin, "_core_parser", SimpleNamespace(ensure=AsyncMock())), \
+             patch.object(plugin, "_target", new=AsyncMock(return_value=self.target())) as target:
+            result = await plugin._offline_plan(ctx, pan, ops, offline, request)
+        self.assertEqual(result["status"], "ready")
+        self.assertEqual(result["tmdb_id"], 290193)
+        self.assertEqual(target.call_args.kwargs["resolved"]["status"], "ready")
+        self.assertEqual(target.call_args.kwargs["resolved"]["tmdb_id"], 290193)
 
     async def test_recognize_path_cannot_be_absolute_read_target(self):
         ctx, ops = self.setup_context()
@@ -367,26 +427,41 @@ class BuildPlanTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(name=="dl.resolve-target" for name,_ in ops.calls))
 
 
+class OfflineCheckpointCompatibilityTests(unittest.TestCase):
+    def test_probe_file_identity_is_not_passed_to_offline_item(self):
+        saved = {"url": "magnet:?xt=urn:btih:" + "a" * 40,
+                 "name": "Mousetrap.2026.S01E01.2160p.mkv", "size": 1000,
+                 "info_hash": "a" * 40, "kind": "magnet",
+                 "remote_id": "video", "source_name": "Mousetrap.2026.S01E01.2160p.mkv"}
+        restored = plugin._offline_from_checkpoint(saved)
+        self.assertEqual(restored, plugin.api.OfflineItem(
+            url=saved["url"], name=saved["name"], size=1000,
+            info_hash="a" * 40, kind="magnet"))
+        self.assertFalse(hasattr(restored, "remote_id"))
+
+
 class ParserPermissionsTests(unittest.IsolatedAsyncioTestCase):
-    @unittest.skipUnless(os.path.isdir(r.MODEL_DIRECTORY), "没有宿主 NER 模型目录（运行环境未带模型），跳过真实模型加载")
     async def test_model_is_read_only_via_granted_file_interface(self):
-        class Files:
-            def __init__(self): self.calls=[]
-            async def open(self,path,mode):
-                self.calls.append((path,mode))
-                return open(path,mode)
-        files=Files()
-        parser=r.CoreParser(files,logging.getLogger("test"))
-        before=os.environ.get("MOVIECLAW_NER_DIR")
+        payloads = {name: f"fixture:{name}".encode() for name in r.MODEL_FILES}
+        paths = {f"{r.MODEL_DIRECTORY}/{name}": data for name, data in payloads.items()}
+        files = SimpleNamespace(open=AsyncMock(side_effect=lambda path, mode: BytesIO(paths[path])))
+        parser = r.CoreParser(files, logging.getLogger("test"))
+        before = os.environ.get("MOVIECLAW_NER_DIR")
         try:
-            await parser.ensure()
-            await parser.ensure()
-            self.assertEqual(len(files.calls),3)
-            self.assertTrue(all(mode=="rb" for _,mode in files.calls))
+            # 只测授权读和临时副本，不要求 CI 安装生产容器的 ONNX 模型。
+            with patch.object(r, "parsed", return_value={"titles_en": ["Mousetrap"], "year": 2026}) as probe:
+                await parser.ensure()
+                await parser.ensure()
+            self.assertEqual(files.open.await_args_list, [call(path, "rb") for path in paths])
+            self.assertEqual({path.name: path.read_bytes() for path in Path(parser.temp.name).iterdir()}, payloads)
+            probe.assert_called_once_with("Mousetrap.2026.S01E01.2160p.mkv")
             self.assertTrue(parser.ready)
         finally:
             parser.close()
-            if before: os.environ["MOVIECLAW_NER_DIR"]=before
+            if before is None:
+                os.environ.pop("MOVIECLAW_NER_DIR", None)
+            else:
+                os.environ["MOVIECLAW_NER_DIR"] = before
 
     async def test_ungranted_model_path_fails_closed(self):
         files=SimpleNamespace(open=AsyncMock(side_effect=PermissionError("未授权")))

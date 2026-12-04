@@ -1,11 +1,11 @@
 [plugin]
 id = "p115-import"
 title = "115 分享转存入库"
-version = "0.4.14"
+version = "0.5.4"
 entry = "p115_import"
 runtime = "process"
 sdk = "^1.1"
-description = "适配 MovieClaw v0.44：链接持久受理、复用原生识别/分库/命名/季集仲裁，转存后仅扫描本次作品网盘目录并逐文件核验。命名与显示语言分离；网页批量异名改名、按目标目录分组批量移动，分块后按文件编号核验并保存逐文件检查点；短查询自适应节流。保持同集体积最大规则，旧文件先保留，预览具体路径并独立确认后才清理。支持取消、检查点续跑、候选确认与空暂存清理；侧栏提供115入库工作台。"
+description = "适配 MovieClaw v0.44：链接持久受理、复用原生识别/分库/命名/季集仲裁，转存后仅扫描本次作品网盘目录并逐文件核验。支持管理员工作台与成员共享入库：成员仅可预演、提交、确认作品和查看共享进度，原链接加密保存；账号登录、全局设置、取消、维护及删除旧文件仍仅管理员可用。"
 
 [requires]
 "host-ops" = "^1.0"
@@ -20,6 +20,7 @@ description = "适配 MovieClaw v0.44：链接持久受理、复用原生识别/
 operations = [
   "dl.resolve-target",
   "discover.get-title-details",
+  "search.titles",
   "library.list",
   "library.items.get",
   "library.scan.start",

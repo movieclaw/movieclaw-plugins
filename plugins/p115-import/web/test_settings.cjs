@@ -10,8 +10,10 @@ class Element {
 }
 const elements = new Map();
 const $ = id => { if(!elements.has(id)) elements.set(id,new Element()); return elements.get(id); };
-const doc = {documentElement:{lang:'zh-Hans'},getElementById:$,createElement:()=>new Element()};
-const initial={app_id:'123',login_app:'鸿蒙端',offline_enabled:true,offline_retry:false,wecom_entry:true,dry_run:false};
+const doc = {documentElement:{lang:'zh-Hans'},getElementById(id){
+  assert(!id.startsWith('setting-wecom'),'已移除的企业微信控件不再被脚本读取');return $(id);
+},createElement:()=>new Element()};
+const initial={app_id:'123',login_app:'鸿蒙端',offline_enabled:true,offline_retry:false,dry_run:false};
 const schema={properties:{login_app:{enum:['鸿蒙端','Apple TV 端']}}};
 const calls=[], timers=[], events=[], confirms=[];
 let allowed=true, state='pending', values={...initial};
@@ -81,7 +83,7 @@ async function main(){
  assert.equal($('login-open-start').disabled,false);
  await timers.shift()();assert.equal(calls.length,beforeClose,'关闭二维码后不再查询旧扫码会话');
  const html=fs.readFileSync(__dirname+'/index.html','utf8');
- assert(!html.includes('setting-wecom_user') && !html.includes('setting-wecom_push_url'));
+ assert(!/wecom|企业微信|企微/i.test(html),'页面不再保留企业微信设置、状态或说明');
  assert(html.includes('已绑定的系统通知渠道'));
  console.log('设置、扫码与统一通知入口测试通过');
 }

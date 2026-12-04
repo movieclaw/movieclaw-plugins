@@ -16,6 +16,7 @@ from movieclaw_sdk.ops import OpsError
 
 import p115api as api
 import p115batch as batch
+import p115naming as naming
 from p115compat import cloud_scan_body, poll_interval
 
 
@@ -24,15 +25,16 @@ def digest(value):
                                      separators=(",", ":")).encode()).hexdigest()[:24]
 
 
-def input_key(text, kind=None, title=None, year=None, tmdb_id=None):
-    """等价分享域名、磁力参数顺序不影响去重；不同离线批次绝不共用空 key。"""
+def input_key(text, kind=None, title=None, year=None, tmdb_id=None, owner=""):
+    """等价分享域名、磁力参数顺序不影响去重；成员共享队列与管理员历史分开。"""
     offline = api.parse_offline(text)
     if offline:
         source = sorted((i.kind, (i.info_hash or i.url).lower()) for i in offline)
     else:
         code, password = api.parse_share_link(text)
         source = ["share", code, password]
-    return digest([source, kind, (title or "").strip(), year, tmdb_id])
+    return digest([source, kind, (title or "").strip(), year, tmdb_id,
+                   "member" if owner == "member" else "admin"])
 
 
 def terminal_job(payload):
@@ -93,12 +95,16 @@ def api_name(name):
     return re.sub(r"\s*\(\d+\)$", "", stem) + ext
 
 
-def offline_entry(item, tasks, files, taken, staging=None):
+def offline_entry(item, tasks, files, taken, staging=None, folders=None):
     """云下载任务回执里的落地文件 ID 比体积更可靠。
 
     115 把 ed2k/磁力下完后会重新封装，网盘里的实际体积与链接里声明的不一样（常见差
     几十到几百 MB），所以按“原名+声明体积”永远对不上。云下载任务列表里给的
-    ``delete_file_id`` 就是这次下载落盘的那个文件，用它认领不会被重封装误导。
+    ``delete_file_id`` 就是这次下载落盘的那个对象，用它认领不会被重封装误导。
+
+    单文件资源落成一个文件；多文件种子（视频 + 广告文件）会被 115 落成一个目录，
+    此时 ``delete_file_id`` 是目录编号。所以这里要能返回目录里的视频：目录内按
+    “视频扩展名 + 体积优先”挑一个，并带上它自己的真实父目录。
     返回 ``(entry, task)``；任务还没结束、或回执里没有文件 ID 时返回 ``(None, task)``。
     """
     task = tasks.get(str(item.get("info_hash") or "").lower())
@@ -111,13 +117,85 @@ def offline_entry(item, tasks, files, taken, staging=None):
         return None, task
     fid = str(task.get("delete_file_id") or "")
     if fid:
-        return next((e for e in files if not e.is_dir and e.remote_id == fid
-                     and e.remote_id not in taken), None), task
+        hit = next((e for e in files if not e.is_dir and e.remote_id == fid
+                    and e.remote_id not in taken), None)
+        if hit is not None:
+            return hit, task
+        # 落地对象是多文件种子建出来的目录：只认本批暂存树里、经该目录下的视频。
+        if fid in (folders or {}):
+            inside = [e for e in files if not e.is_dir and e.remote_id not in taken
+                      and _under_folder(e, fid, folders, staging)]
+            if inside:
+                return _pick_video(inside), task
+        return None, task
     # 老回执没有文件 ID 时只认唯一同名文件，绝不凭体积在多个同名里乱挑。
     name = posixpath.basename(item.get("share_path") or "")
     same = [e for e in files if not e.is_dir and e.remote_id not in taken
             and api_name(e.name) == api_name(name)]
     return (same[0] if len(same) == 1 else None), task
+
+
+def _under_folder(entry, folder_id, folders, root=None):
+    """entry 是否落在本批暂存树里的 folder_id 子树中。
+
+    父目录链必须一路回溯到本批暂存目录；另一个批次里同名/同编号的目录不会被误认。
+    """
+    parents = folders or {}
+    seen = set()
+    hit = False
+    current = str(entry.parent_id or "")
+    while current and current not in seen:
+        if current == str(folder_id):
+            hit = True
+        seen.add(current)
+        parent = str(parents.get(current) or "")
+        if not parent:
+            # 链顶：必须正是本批暂存目录，否则不属于本批。
+            return hit and (root is None or current == str(root))
+        current = parent
+    return hit
+
+
+def _pick_video(entries):
+    """多文件种子的目录里只认视频，多个视频取体积最大的。
+
+    不在没有视频时退而取最大文件：那多半是种子里的广告/说明文件，入库即错片。
+    """
+    videos = [e for e in entries if naming.is_video(e.name)]
+    return max(videos, key=lambda e: int(e.size or 0)) if videos else None
+
+
+SUBTITLE_EXTS = (".srt", ".ass", ".ssa", ".vtt", ".sub", ".sup")
+#: 小于这个体积的残留视为种子自带的广告/说明/样张，可以随暂存目录一起清掉。
+#: 正常影视文件远大于它，所以不会把真正的视频当成垃圾。
+LEFTOVER_JUNK_BYTES = 5 * 1024 * 1024
+
+
+def is_subtitle(name):
+    return (name or "").lower().endswith(SUBTITLE_EXTS)
+
+
+def blocks_cleanup(entry):
+    """暂存里还有这种东西没归位，就不能清目录。
+
+    - 字幕：一律挡住（体积小但可能是有价值的字幕，不能当垃圾）。
+    - 视频/光盘镜像：体积正常才算数；种子常见的几百 KB 广告视频不算。
+    其余扩展名（说明文档、图片等）不挡。
+    """
+    if entry.is_dir:
+        return False
+    if is_subtitle(entry.name):
+        return True
+    if naming.is_video(entry.name) or naming.is_disc(entry.name):
+        return int(entry.size or 0) >= LEFTOVER_JUNK_BYTES
+    return False
+
+
+def landed_folder_without_video(task, folders):
+    """115 回执说下载成功、落地对象是目录，但目录里没有视频：明确失败，别一直等。"""
+    if not task or int(task.get("status") or 0) != 2:
+        return False
+    return str(task.get("delete_file_id") or "") in (folders or {})
 
 
 def offline_failed(task):
@@ -191,6 +269,8 @@ class Flow:
         self.phase = None
         self.last_reported_phase=None
         self.phase_at = self.started
+        #: 暂存目录树：子目录编号 → 父目录编号，用来把云下载落地的目录归属到本批。
+        self.folders = {}
         self.requests_at = getattr(pan,"request_count",0)
 
     def finish_phase(self):
@@ -228,15 +308,20 @@ class Flow:
     async def walk(self, cid):
         out = []
         seen = set()
-        async def visit(current):
+        folders = self.folders = {}
+        self.staging_directories = {}
+        async def visit(current, parent=""):
             if current in seen:
                 return
             seen.add(current)
+            folders[str(current)] = str(parent)
             if len(seen) > 1000:
                 raise JobBlocked("暂存目录层级异常，已停止")
             for entry in await self.pan.list_dir(current):
                 if entry.is_dir:
-                    await visit(entry.remote_id)
+                    entry.parent_id=str(current)
+                    self.staging_directories[str(entry.remote_id)]=entry
+                    await visit(entry.remote_id, current)
                 else:
                     # 分享转存可能保留多层目录，批量后回查必须知道真实父目录。
                     entry.parent_id=str(current)
@@ -309,6 +394,8 @@ class Flow:
 
     async def run(self):
         self.state = await self.store.get(self.key,default={}) or {}
+        self.ctx.logger.info("恢复转存检查点：key=%s probe_ready=%s staging_id=%s",
+                             self.key, self.state.get("probe_ready"), self.state.get("staging_id"))
         if self.state.get("result"):
             return self.state["result"]
         plan=self.plan
@@ -394,6 +481,19 @@ class Flow:
             cp.setdefault("target_name",item["file_name"])
             cp["target_id"]=cid
             todo.append((ident,item,cp))
+        if todo and self.state.get("probe_ready"):
+            # 匿名磁力已完成云下载，此时才生成正式计划。按真实相对路径逐文件接管，
+            # 只补原文件编号检查点，不重新提交，也不提前创建“已入库”结果。
+            entries = await self.walk(staging)
+            by_path = {path: entry for path, entry in self.relative_files(entries)}
+            for ident,item,cp in todo:
+                entry = by_path.get(item.get("share_path") or "")
+                if entry is None or int(entry.size or 0) <= 0:
+                    raise JobBlocked("识别后的真实文件未能按暂存路径核对，已保留文件，未重复下载")
+                cp.update(remote_id=entry.remote_id,actual_size=int(entry.size),
+                          source_id=str(entry.parent_id),source_name=entry.name)
+            self.state["submitted"]=True
+            self.state.pop("submit_intent",None)
         await self.save()
         offline=any(i.get("source") in ("ed2k","magnet","http") for _,i,_ in todo)
         if todo and not self.state.get("submitted") and not self.state.get("submit_intent"):
@@ -435,16 +535,24 @@ class Flow:
                 task=None
                 if entry is None and not cp.get("remote_id"):
                     if offline:
-                        entry,task=offline_entry(item,tasks,files,taken,staging)
+                        entry,task=offline_entry(item,tasks,files,taken,staging,self.folders)
                         if offline_failed(task):
                             failed.append(posixpath.basename(item["share_path"]))
                             continue
+                        if entry is None and landed_folder_without_video(task,self.folders):
+                            raise JobBlocked("115 已下完这个云下载任务，但落地目录里没有可入库的视频文件；暂存已保留，请换资源")
                     else:
                         entry=choose_source(item,files,taken)
                 if entry is None:
                     waiting.append(posixpath.basename(item["share_path"]))
                     continue
                 taken.add(entry.remote_id)
+                # 磁力/直链没有文件名时计划名可能没有扩展名，按实际落地文件补上视频扩展名，
+                # 否则媒体库扫描不会把它当视频，核验永远等不到。
+                if naming.video_ext(cp["target_name"]) is None:
+                    ext = naming.video_ext(entry.name)
+                    if ext:
+                        cp["target_name"] = cp["target_name"] + ext
                 if int(entry.size)<=0:
                     raise JobBlocked(f"「{entry.name}」仍为空文件，暂存已保留，未清理任何旧文件")
                 if not offline and item.get("size") and int(entry.size)!=int(item["size"]):
@@ -522,8 +630,9 @@ class Flow:
                 continue
             pending_delete.append({**old,"reason":"新版本已核验，等待单独确认删除旧文件"})
         renamed=await self.restore_names()
-        # 只清理已经空掉的本批目录；有未识别/未搬的字幕时保留，绝不删整个非空目录。
-        await self.step("cleanup","清理本批空目录，并核对空的暂存父目录")
+        # 视频与字幕都归位后，本批暂存连同种子自带的小广告一起清掉；
+        # 只要暂存里还有视频或字幕没归位，整个目录原样保留。
+        await self.step("cleanup","视频与字幕已归位，清理本批暂存目录")
         cleanup=await self.cleanup_staging(staging)
         self.finish_phase()
         result={"status":"done","title":plan["title"],"request_ref":plan.get("request_ref"),"library_id":plan["library_id"],
@@ -542,10 +651,32 @@ class Flow:
                       +(f"；{len(pending_delete)} 个旧文件保留，待单独确认清理" if pending_delete else "")
                       +(f"；{len(delete_failed)} 个旧文件未通过替换核验，保留" if delete_failed else "")
                       +("；部分规范名被占用，已保留临时名" if self.state.get("name_restore_pending") else "")
+                      +("；暂存目录已清理" if cleanup.get("status") in ("removed","absent") else "")
+                      +(f"（顺带清掉 {len(cleanup.get('discarded_files') or [])} 个种子广告/说明残留）"
+                        if cleanup.get("discarded_files") else "")
                       +("；暂存空目录清理未完成，已记录" if cleanup.get("status")=="deferred" else "")}
         self.state["result"]=result
         await self.save()
         return result
+
+    def relative_files(self, entries):
+        by_id={str(entry.remote_id):entry for entry in entries}
+        by_id.update(getattr(self,"staging_directories",{}))
+        root=str(self.state.get("staging_id") or "")
+        for entry in entries:
+            parts=[entry.name]
+            current=str(entry.parent_id or "")
+            seen=set()
+            while current and current != root and current not in seen:
+                seen.add(current)
+                parent=by_id.get(current)
+                if parent is None:
+                    parts=[]
+                    break
+                parts.append(parent.name)
+                current=str(parent.parent_id or self.folders.get(current) or "")
+            if parts and current == root:
+                yield "/".join(reversed(parts)),entry
 
     @staticmethod
     def operation_row(cp):
@@ -717,10 +848,12 @@ class Flow:
                     ready+=1
                     continue
                 if offline:
-                    entry,task=offline_entry(item,tasks,files,set(),staging)
+                    entry,task=offline_entry(item,tasks,files,set(),staging,self.folders)
                     if offline_failed(task):
                         failed.append(posixpath.basename(item["share_path"]))
                         continue
+                    if entry is None and landed_folder_without_video(task,self.folders):
+                        raise JobBlocked("115 已下完这个云下载任务，但落地目录里没有可入库的视频文件；暂存已保留，请换资源")
                     if entry is not None:
                         ready+=1
                 elif choose_source(item,files,set()) is not None:
@@ -768,35 +901,121 @@ class Flow:
         return tasks
 
     async def cleanup_staging(self,staging):
-        """仅处理本批目录；父目录必须重新确认完全为空，绝不清理其它批次。"""
+        """本批的视频与字幕都已归位后，清空并删掉本批暂存目录。
+
+        暂存里常会剩种子自带的广告/说明小文件（115 多文件种子的常见形态），
+        它们不是要入库的内容，不能让整个批次永远停在“暂存非空”。所以这里按
+        “视频与字幕归位后就可以清空”的口径处理：
+        - 还有字幕、或体积正常的视频/光盘镜像留在暂存（未归位或归属不明）→ 整体保留，
+          一项都不删；
+        - 只剩几百 KB 的广告视频、说明文档这类残留 → 连目录带残留一起删，
+          清掉的名单写进结果，明说删了什么；
+        - 父目录 .p115-import 只有在确认完全为空后才删，别的批次原样保留。
+        """
         parts=[p for p in (self.plan.get("staging_dir_name") or "").split("/") if p]
         root=str(self.plan.get("cloud_root_id") or "")
         if len(parts)!=2 or parts[0]!=".p115-import" or any(p in (".","..") for p in parts) or str(staging)==root:
             return {"status":"deferred","reason":"暂存路径不符合安全边界，未执行清理"}
         try:
-            batch_removed=await self.clean_empty(staging)
-            if not batch_removed:
+            result=await self.clean_batch(staging)
+            if result.get("status")!="empty":
                 return {"status":"retained","batch_removed":False,"holder_removed":False,
-                        "reason":"本批仍有未处理内容，保留暂存目录"}
-            return await cleanup_empty_holder(self.pan,root,context=self.context)
+                        "kept_files":result.get("kept_files",[]),
+                        "reason":result.get("reason") or "本批仍有未归位的视频或字幕，保留暂存目录"}
+            holder=await cleanup_empty_holder(self.pan,root,context=self.context)
+            holder["discarded_files"]=result.get("discarded_files",[])
+            return holder
         except api.ApiError as exc:
             self.ctx.logger.warning("暂存空目录清理未完成：%s",exc.message)
             return {"status":"deferred","reason":"网盘未完成清理，文件未受影响"}
 
-    async def clean_empty(self,cid):
-        if self.context:
-            await self.context.raise_if_cancelled()
-        children=await self.pan.list_dir(cid)
-        for entry in children:
-            if entry.is_dir:
-                await self.clean_empty(entry.remote_id)
-        # 用完整子项（包括字幕/隐藏文件）判空，不能用“子目录清单”当空目录。
-        if await self.pan.list_dir(cid):
-            return False
-        if self.context:
-            await self.context.raise_if_cancelled()
-        await self.pan.delete([cid])
-        return True
+    async def clean_batch(self,cid,discarded=None):
+        return await purge_batch(self.pan,cid,context=self.context,discarded=discarded)
+
+
+async def purge_batch(pan,cid,*,context=None,discarded=None,dry_run=False):
+    """递归清空一个批次暂存目录；有视频/字幕就一项都不删，返回保留清单。
+
+    返回 ``discarded_files``：随目录一起清掉的残留（种子广告、说明等），
+    报告给用户是为了明说“删了什么”，不留隐形动作。
+    """
+    discarded = [] if discarded is None else discarded
+    if context:
+        await context.raise_if_cancelled()
+    entries=await pan.list_dir(cid)
+    blockers=[e.name for e in entries if blocks_cleanup(e)]
+    if blockers:
+        return {"status":"occupied","kept_files":blockers,
+                "reason":"本批还有未归位的视频或字幕，已保留暂存目录"}
+    for entry in entries:
+        if entry.is_dir:
+            nested=await purge_batch(pan,entry.remote_id,context=context,discarded=discarded,
+                                     dry_run=dry_run)
+            if nested.get("status")!="empty":
+                return nested
+        else:
+            discarded.append(entry.name)
+    if dry_run:
+        return {"status":"empty","discarded_files":discarded}
+    if context:
+        await context.raise_if_cancelled()
+    await pan.delete([cid])
+    return {"status":"empty","discarded_files":discarded}
+
+
+async def cleanup_staging_batches(pan,root,*,context=None,expected_id=None,dry_run=False,busy=None):
+    """清理 .p115-import 里已经收尾的批次：有视频/字幕的一律原样保留。
+
+    - 每个批次先用 ``purge_batch`` 判定：还留着视频或字幕就整个跳过（一项不删）；
+    - ``busy(batch_id)`` 为真的批次也跳过：它可能正在云下载，暂存目录还被 115 写着，
+      提前删掉会打断下载；
+    - 只剩广告/说明残留的批次，连目录带残留一起删，并报出清掉的名单；
+    - 所有批次都清空后才删父目录 ``.p115-import``。
+    """
+    root=str(root)
+    entries=await pan.list_dir(root)
+    matches=[entry for entry in entries if entry.is_dir and entry.name==".p115-import"]
+    if not matches:
+        return {"status":"absent","batches":[],"discarded_files":[]}
+    if len(matches)!=1:
+        return {"status":"deferred","reason":"存在多个同名暂存父目录，未执行清理"}
+    holder=matches[0]
+    if holder.remote_id==root or (expected_id and holder.remote_id!=str(expected_id)):
+        return {"status":"deferred","reason":"目录身份与确认时不同，未执行删除"}
+    batches=[]
+    kept=[]
+    discarded=[]
+    for batch in await pan.list_dir(holder.remote_id):
+        if not batch.is_dir:
+            kept.append({"name":batch.name,"reason":"父目录直下有来源不明的文件，保持原样"})
+            continue
+        if busy and await busy(batch.remote_id):
+            kept.append({"name":batch.name,"reason":"云下载仍在往这里写文件，暂不清理"})
+            continue
+        report=await purge_batch(pan,batch.remote_id,context=context,discarded=None,dry_run=dry_run)
+        if report.get("status")=="occupied":
+            kept.append({"name":batch.name,"files":report.get("kept_files") or [],
+                         "reason":"还有视频或字幕未归位"})
+            continue
+        batches.append(batch.name)
+        discarded.extend(report.get("discarded_files") or [])
+    result={"holder_id":holder.remote_id,"batches_cleared":batches,
+            "discarded_files":discarded,"kept_batches":kept}
+    if kept:
+        return dict(result,status="retained",holder_removed=False,
+                    reason="还有批次留着视频或字幕，父目录保留")
+    if dry_run:
+        return dict(result,status="preview",eligible=True)
+    if context:
+        await context.raise_if_cancelled()
+    # 删除前重新列全部子项；这时必须真的空了，别的批次也不能被误删。
+    if await pan.list_dir(holder.remote_id):
+        return dict(result,status="retained",holder_removed=False,reason="删除前发现新内容，父目录保留")
+    await pan.delete([holder.remote_id])
+    remaining=await pan.list_dir(root)
+    if any(e.remote_id==holder.remote_id for e in remaining):
+        return dict(result,status="deferred",reason="网盘回执成功但目录仍可见，未宣称清理完成")
+    return dict(result,status="removed",holder_removed=True)
 
 
 async def cleanup_empty_holder(pan,root,*,context=None,expected_id=None,dry_run=False):

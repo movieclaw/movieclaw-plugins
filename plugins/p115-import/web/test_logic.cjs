@@ -27,6 +27,19 @@ assert(l.needsPoll({live:[{status:'cancelling'}]}));
 assert(!l.needsPoll({recent:[{status:'cancelled'}]}));
 assert(l.submitState('不是链接').disabled);
 assert(!l.submitState('https://115.com/s/test').disabled);
+for (const text of [
+  'https://115cdn.com/s/demoShare01?password=code',
+  '【测试剧】https://115.com/s/demoShare01 提取码：code',
+  '115.com/s/demoShare01',
+  'demoShare01-code',
+  'demoShare01',
+  '  demoShare01—code  ',
+  'magnet:?xt=urn:btih:0123456789012345678901234567890123456789',
+  'ed2k://|file|a.mkv|100|01234567890123456789012345678901|/',
+]) assert.equal(l.classifyInput(text), 'link', text);
+assert(l.submitState('https://115.com/s/test').hint.includes('可以提交'));
+assert(!l.submitState('只复制了标题，没有链接').disabled === false);
+assert(l.submitState('').disabled);
 const html = fs.readFileSync(__dirname+'/index.html','utf8');
 for (const m of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) new Function(m[1]);
 console.log('网页取消/作品搜索正反例、状态轮询与脚本语法全部通过');
@@ -46,10 +59,10 @@ assert(!l.canConfirmOldCleanup({...cleanupPreview,files:[{old:{file_id:9},remove
 console.log('v0.44：隐藏页面暂停/错误退避与精确删除确认逻辑通过');
 
 /* 设置只提交变化字段；历史企微收件人和地址不属于当前设置。 */
-const cfg={app_id:'123',login_app:'鸿蒙端',offline_enabled:true,offline_retry:false,wecom_entry:true,dry_run:false};
+const cfg={app_id:'123',login_app:'鸿蒙端',offline_enabled:true,offline_retry:false,dry_run:false};
 assert.deepEqual(l.settingsChanges(cfg,{...cfg}),{changes:{},error:''});
 assert.deepEqual(l.settingsChanges(cfg,{...cfg,dry_run:true}),{changes:{dry_run:true},error:''});
-assert.deepEqual(l.settingsChanges(cfg,{...cfg,wecom_user:'new',wecom_push_url:'secret'}),{changes:{},error:''});
+assert.deepEqual(l.settingsChanges(cfg,{...cfg,wecom_entry:true,wecom_user:'new',wecom_push_url:'secret'}),{changes:{},error:''});
 assert.deepEqual(l.settingsConnections(null,'123','123'),{web:'unknown',open:'unknown'});
 assert.deepEqual(l.settingsConnections({web_logged_in:true,open_api_authorized:true,open_api_app_id:'123'},'123','123'),{web:'connected',open:'authorized'});
 assert.equal(l.settingsConnections({web_logged_in:false},'','').web,'needs_login');

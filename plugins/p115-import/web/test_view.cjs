@@ -41,7 +41,7 @@ class Element {
   constructor(id, attrs={}) {
     this.id=id; this.attributes={...attrs}; this.dataset={}; this.events={}; this.style={};
     this.hidden=false; this.disabled=false; this.value=''; this.textContent=''; this.innerHTML='';
-    this.options=[]; this.open=false; this.checked=true; this.classList={add(){}, remove(){}};
+    this.options=[]; this.open=false; this.checked=true; this.classes=new Set(); this.classList={add:(...names)=>names.forEach(n=>this.classes.add(n)), remove:(...names)=>names.forEach(n=>this.classes.delete(n)), toggle:(name,on)=>{if(on)this.classes.add(name);else this.classes.delete(name);}, contains:(name)=>this.classes.has(name)};
     for (const [key,value] of Object.entries(attrs)) if (key.startsWith('data-')) this.dataset[key.slice(5).replace(/-([a-z])/g,(_,c)=>c.toUpperCase())]=value;
   }
   setAttribute(k,v){this.attributes[k]=String(v);}
@@ -61,7 +61,8 @@ for (const m of html.matchAll(/<[^>]+\bid="([^"]+)"[^>]*>/g)) {
   elements.set(m[1],new Element(m[1],attrs));
 }
 const document={
-  activeElement:null, events:{},
+  activeElement:null, events:{}, body:new Element('body'),
+  querySelector(selector){return new Element(selector);},
   getElementById(id){if(!elements.has(id))elements.set(id,new Element(id));return elements.get(id);},
   querySelectorAll(selector){
     if(selector==='[data-tab]')return ['active','attention','history'].map(k=>elements.get('tab-'+k));
@@ -84,7 +85,8 @@ const context=vm.createContext({document,window:{addEventListener(){}},console,
   fetch:async(url,options={})=>{
     const body=options.body ? JSON.parse(options.body):null;mocks.calls.push({url,body});
     let data={};
-    if(url.endsWith('/status'))data={web_logged_in:true,file_ops:'openapi',account:'测试账号',wecom_entry:true};
+    if(url==='/api/v1/auth/me')data={role:'admin'};
+    if(url.endsWith('/status'))data={web_logged_in:true,file_ops:'openapi',account:'测试账号',notification_delivery:'system'};
     if(url.includes('/board?'))data=mocks.feed;
     if(url==='/api/v1/search/titles')data={titles:mocks.titles,providers:[{provider:'tmdb',success:true}]};
     if(url.endsWith('/apply'))data={message:'已接收'};
@@ -101,6 +103,7 @@ async function main(){
   vm.runInContext(script,context);
   await flush();
   assert($('authcard').innerHTML.includes('已连接'));
+  assert(!/wecom|企业微信|企微|最近收件/i.test($('authcard').innerHTML),'账号状态不再渲染退役入口');
   assert($('task-list').innerHTML.includes('暂无进行中的任务'));
   assert(!$('task-list').innerHTML.includes('候选剧'));
   assert(!mocks.calls.some(c=>c.url.includes('libraries')), '维护工具按需加载');
@@ -132,6 +135,17 @@ async function main(){
   $('linkbox').value='https://115.com/s/test';
   $('linkbox').events.input();
   assert.equal($('btn-submit').disabled,false);
+  assert($('input-hint').textContent.includes('可以提交'));
+  assert($('btn-submit').classList.contains('is-ready'));
+  const beforePaste=mocks.calls.filter(c=>c.url.endsWith('/apply')).length;
+  $('linkbox').value='https://115.com/s/pasted';
+  $('linkbox').events.paste();
+  await flush();
+  assert.equal($('btn-submit').disabled,false,'仅粘贴、不发键盘input时也能提交');
+  await $('btn-submit').onclick();
+  assert(mocks.calls.filter(c=>c.url.endsWith('/apply')).length>beforePaste,'粘贴后直接点击可提交');
+  $('linkbox').value='https://115.com/s/test';
+  $('linkbox').events.input();
   await $('btn-submit').onclick();
   const apply=mocks.calls.find(c=>c.url.endsWith('/apply'));
   assert.equal(apply.body.tmdb_id,123);assert.equal(apply.body.kind,'tv');

@@ -22,7 +22,7 @@ PHASES = {
     "dispatch": "已交接，排队转存",
     "queued": "排队中",
     "prepare": "准备暂存目录",
-    "submit": "提交网盘转存",
+    "submit": "先云下载到暂存区",
     "cloud": "等待网盘放行文件",
     "organize": "按命名模板归位",
     "verify": "库存核验",
@@ -161,6 +161,26 @@ def _attention(rows, active_refs):
         out.append(head)
     out.sort(key=_stamp, reverse=True)
     return out
+
+
+def member_plan_view(plan):
+    """成员预演只带识别结论与展示字段，不带网盘编号、转存参数或旧文件清单。"""
+    value = plan or {}
+    return {
+        key: value.get(key)
+        for key in ("status", "message", "title", "year", "kind", "library_name")
+        if value.get(key) is not None
+    } | {
+        "candidates": _candidates({"details": {"candidates": value.get("candidates") or []}}),
+        "items": [
+            {key: row.get(key) for key in ("file_name", "size", "season", "episode")}
+            for row in value.get("items") or [] if row.get("action") == "replace"
+        ],
+        "skipped": [
+            {key: row.get(key) for key in ("size", "reason")}
+            for row in value.get("skipped") or []
+        ],
+    }
 
 
 def build_feed(jobs, *, recent_limit=20, attention_limit=20):

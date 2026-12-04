@@ -222,6 +222,8 @@ async def recognize(ops, evidence, body):
     cache = {}
     ready = {}
     selected = getattr(body, "tmdb_id", None)
+    # 仅用户显式确认的编号可用于消歧；分享里的编号仍只是待核验证据。
+    confirmed = int(selected) if selected else None
     kind = evidence["kind"]
     budget_exceeded = False
     authoritative = None
@@ -265,6 +267,15 @@ async def recognize(ops, evidence, body):
             result = await query(clue, selected if selected else None)
             if result and result.get("status") == "ready":
                 return result
+            if confirmed and result and result.get("status") == "ambiguous":
+                # 先独立识别文件；仅当确认作品确实在此线索的候选中，
+                # 才请宿主以用户确认消歧。独立识别到其他作品仍会阻止混合集合。
+                matches = any(c.get("kind") == clue.kind and c.get("tmdb_id") == confirmed
+                              for c in result.get("candidates", []))
+                if matches:
+                    checked = await query(clue, confirmed)
+                    if checked and checked.get("status") == "ready":
+                        return checked
             if result and not clue.year and not selected:
                 # 无年份时宿主先返回候选；各年份仅作检验假设，不把首个候选当答案。
                 # 所有同类型年份分别回交宿主验证；出现多个身份就保留歧义。

@@ -1,4 +1,4 @@
-"""收件即持久化：网页/企微共用同一宿主任务；原链接只存插件加密数据。"""
+"""收件即持久化：网页与助手共用同一宿主任务；原链接只存插件加密数据。"""
 import asyncio
 import time
 
@@ -22,7 +22,7 @@ def safe_progress(state):
 async def submit(ctx, store, jobs, ops, body, *, user="", lock=None):
     async def enqueue():
         try:
-            ref=flow.input_key(body.link,body.kind,body.title,body.year,body.tmdb_id)
+            ref=flow.input_key(body.link,body.kind,body.title,body.year,body.tmdb_id,owner=user)
         except ValueError as exc:
             raise HTTPException(400,detail=str(exc)) from exc
         cached=await store.get("request:"+ref,default=None)
@@ -85,13 +85,18 @@ async def notify_pause(ctx,store,ops,context,ref,message,push,*,retry=False):
     if not ref:
         return
     if retry:
-        if not (await store.get("input:"+ref,default={}) or {}).get("user"):
+        original = await store.get("input:" + ref, default={}) or {}
+        if original.get("user") == "member":
+            return
+        if not original.get("user"):
             return
         state=await ops.call("jobs.show",{"job_id":context.job_id})
         if int(state.get("attempt") or 0)<int(state.get("max_attempts") or 3):
             return
     original=await store.get("input:"+ref,default={}) or {}
     saved=await store.get("request-state:"+ref,default={}) or {}
+    if original.get("user") == "member":
+        return
     if original.get("user") and saved.get("notified_error")!=message:
         await push(ctx,"【MovieClaw】处理暂停："+message+"；已完成步骤保留，可从原任务继续")
         saved["notified_error"]=message
@@ -103,7 +108,7 @@ async def notify_result_once(ctx, store, lock, ref, result, plan, push):
     async with lock:
         original = await store.get("input:" + ref, default={}) or {}
         saved = await store.get("request-state:" + ref, default={}) or {}
-        if not original.get("user") or saved.get("notified"):
+        if original.get("user") == "member" or not original.get("user") or saved.get("notified"):
             return False
         text = "【MovieClaw】" + (result.get("message") or "已处理")
         if result.get("inventory_verified"):
@@ -117,9 +122,10 @@ async def notify_result_once(ctx, store, lock, ref, result, plan, push):
 
 
 class RequestRunner:
-    def __init__(self,ctx,store,jobs,ops,*,plan_body,build_plan,push,execute=None,dispatch_lock=None):
+    def __init__(self,ctx,store,jobs,ops,*,plan_body,build_plan,push,execute=None,dispatch_lock=None,probe=None):
         self.ctx,self.store,self.jobs,self.ops=ctx,store,jobs,ops
         self.plan_body,self.build_plan,self.push=plan_body,build_plan,push
+        self.probe=probe
         self.dispatch_lock=dispatch_lock or asyncio.Lock()
 
     async def handle(self,context,data):
@@ -142,8 +148,27 @@ class RequestRunner:
                 plan=await self.build_plan(self.ctx,body)
                 await context.raise_if_cancelled()
                 plan["request_ref"]=ref
-                plan["staging_dir_name"]=".p115-import/request-"+ref
+                if not saved.get("probe"):
+                    plan["staging_dir_name"]=".p115-import/request-"+ref
+                if saved.get("probe"):
+                    saved["probe"]["request_ref"]=ref
+                    saved["probe"].setdefault("cloud_root_id",plan.get("cloud_root_id"))
+                    saved["probe"].setdefault("cloud_root_path",plan.get("cloud_root_path"))
+                    saved["probe"].setdefault("cloud_account_id",plan.get("cloud_account_id"))
                 saved["plan_seconds"]=round(time.monotonic()-before,3)
+                if plan.get("status") == "deferred" and self.probe is not None and not self.ctx.config.dry_run:
+                    await context.update_progress(mode="waiting",phase="submit",
+                        message="文件名线索不足，先云下载到暂存区，下载后自动识别")
+                    plan=await self.probe.handle(context,body,plan,ref,saved)
+                    await context.raise_if_cancelled()
+                    if plan.get("status") != "ready":
+                        result=safe_progress(plan)
+                        result.update(request_ref=ref,job_id=context.job_id)
+                        await self.store.set("request-result:"+ref,result)
+                        return result
+                    saved["plan"]=plan
+                    plan["request_ref"]=ref
+                    await self.store.set("request-state:"+ref,saved,secret=True)
                 if plan.get("status") in ("ambiguous","not_found"):
                     result=safe_progress(plan)
                     result.update(request_ref=ref,job_id=context.job_id)
@@ -165,6 +190,15 @@ class RequestRunner:
                 saved["plan"]=plan
                 await self.store.set("request-state:"+ref,saved,secret=True)
             plan=saved["plan"]
+            if saved.get("probe") and not saved.get("probe_completed") and self.probe is not None:
+                # 补充片名后原任务重试：复用已经下载的真实文件，不换批、不重下。
+                plan["probe_items"]=list((saved.get("probe") or {}).get("ready",{}).values())
+                plan["deferred_recognition"]=True
+                plan=await self.probe.handle(context,body,plan,ref,saved)
+                if plan.get("status") != "ready":
+                    return plan
+                saved["plan"]=plan
+                await self.store.set("request-state:"+ref,saved,secret=True)
             await context.update_progress(mode="waiting",phase="dispatch",message="已识别，排队执行网盘归位与本体库存核验")
             # 源请求不持有同作品锁；实际写操作在串行子任务执行，避免两个分享互相覆盖。
             async with self.dispatch_lock:
@@ -176,6 +210,7 @@ class RequestRunner:
                         subject=plan.get("title") or "115 转存",
                         dedupe_key="transfer:"+ref,
                         resources=[ResourceRef("p115-writer",str(plan["cloud_account_id"]),"target"),
+                                   ResourceRef("p115-input",ref,"target"),
                                    ResourceRef("library",plan["library_id"],"context")])
                     saved["transfer_job_id"]=child.id
                     await self.store.set("request-state:"+ref,saved,secret=True)

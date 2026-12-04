@@ -6,7 +6,7 @@
   <title>115 转存</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=0.4.13">
+  <link rel="stylesheet" href="style.css?v=0.5.4">
 </head>
 <body>
   <header class="page-header">
@@ -17,7 +17,7 @@
       </div>
       <p class="subtitle">粘贴链接，自动识别并存入媒体库。</p>
     </div>
-    <a class="header-link" href="/tasks" target="_top">任务中心 ↗</a>
+    <a class="header-link admin-only" href="/tasks" target="_top">任务中心 ↗</a>
   </header>
 
   <details class="settings-panel" id="settings-panel">
@@ -45,11 +45,10 @@
           </section>
         </div>
         <details class="settings-advanced" id="settings-advanced">
-          <summary><span>更多设置</span><span class="small muted">云下载、企业微信和预演</span></summary>
+          <summary><span>更多设置</span><span class="small muted">云下载和预演</span></summary>
           <div class="settings-options">
             <label class="settings-option"><span><b>允许电驴 / 磁力</b><small>通过 115 云下载，可能消耗离线配额。</small></span><input type="checkbox" id="setting-offline_enabled"></label>
             <label class="settings-option"><span><b>云下载失败后自动重试</b><small>失败后再尝试一次。</small></span><input type="checkbox" id="setting-offline_retry"></label>
-            <label class="settings-option"><span><b>接受企业微信链接</b><small>接收已配对用户发来的链接。</small></span><input type="checkbox" id="setting-wecom_entry"></label>
             <label class="settings-option"><span><b>只预演，不执行入库</b><small>开启后只检查，不会转存文件。</small></span><input type="checkbox" id="setting-dry_run"></label>
           </div>
           <p class="settings-notification small muted">转存通知使用已绑定的系统通知渠道，可在「账号 → 通知」中调整。</p>
@@ -73,7 +72,7 @@
         <button class="chip ghost" id="btn-title-clear" aria-label="清除指定作品，恢复自动识别" hidden>×</button>
       </div>
       <div class="composer-submit">
-        <label class="notify-label" title="通过已绑定的系统通知渠道发送转存进度"><input type="checkbox" id="notify-box" checked>完成通知</label>
+        <span class="notify-label" title="进度和结果显示在本页共享看板"><input type="checkbox" id="notify-box" checked disabled>页面通知</span>
         <button class="ghost" id="btn-preview" disabled>预演</button>
         <button class="primary" id="btn-submit" disabled>提交入库 <span aria-hidden="true">↑</span></button>
       </div>
@@ -94,7 +93,7 @@
     <div class="board-foot"><button class="ghost" id="btn-more" hidden>显示更多记录</button></div>
   </section>
 
-  <details class="maintenance" id="maintenance">
+  <details class="maintenance admin-only" id="maintenance">
     <summary>维护工具</summary>
     <div class="maintenance-body">
       <div class="row">
@@ -128,8 +127,8 @@
   </dialog>
   <div class="toast" id="toast" role="status"></div>
 
-  <script src="logic.js?v=0.4.13"></script>
-  <script src="view.js?v=0.4.6"></script>
+  <script src="logic.js?v=0.5.4"></script>
+  <script src="view.js?v=0.5.4"></script>
   <script>
   (function () {
     "use strict";
@@ -148,8 +147,13 @@
     let searchResults = [];
     let searchVersion = 0;
     let currentTab = "active";
+    let isAdmin = true;
+    let base = BASE;
+    let memberView = false;
     let initialBoard = true;
     let visibleLimit = 8;
+    let submitting = false;
+    let submitVersion = 0;
     const expandedJobs = new Set();
     const candidateOpenJobs = new Set();
 
@@ -181,22 +185,19 @@
     /* ---------------- 登录状态 ---------------- */
     async function loadStatus() {
       try {
-        const st = await api(BASE + "/status");
+        const st = await api(base + (isAdmin ? "/status" : "/member/status"));
         const need = !st.web_logged_in || st.file_ops === "none";
         const state = need ? "err" : st.dry_run ? "warn" : "ok";
         const label = need ? "需要登录" : st.dry_run ? "仅预演" : "已连接";
         const account = st.account ? '<span class="muted">' + esc(st.account) + '</span>' : '';
-        const hit = st.wecom_last_hit;
         $("authcard").innerHTML = '<summary><span class="dot ' + state + '"></span>'
           + '<span class="' + state + '">' + label + '</span></summary>'
           + '<div class="connection-panel">'
-          + '<div class="connection-line"><b>115 账号</b>' + account + '</div>'
+          + '<div class="connection-line"><b>115 共享账号</b>' + account + '</div>'
           + '<div class="connection-line"><span class="muted">文件操作</span><span>'
           + esc(st.file_ops === "openapi" ? "OpenAPI" : st.file_ops === "web" ? "网页接口" : "不可用") + '</span></div>'
-          + '<div class="connection-line"><span class="muted">企微入口</span><span>' + (st.wecom_entry ? "已开启" : "已关闭") + '</span></div>'
-          + (hit && hit.at ? '<div class="small muted">最近收件 ' + esc(fmtTime(new Date(hit.at * 1000).toISOString())) + '</div>' : '')
           + (st.dry_run ? '<div class="warn small">当前只预演，不执行入库</div>' : '')
-          + (need ? '<div class="connection-notice">请在页面上方「设置与登录」中扫码登录</div>' : '') + '</div>';
+          + (need ? '<div class="connection-notice">115 暂不可用，请联系管理员在「设置与登录」中扫码登录</div>' : '') + '</div>';
         if (need) $("authcard").open = true;
 
       } catch (err) {
@@ -284,7 +285,7 @@
       if (busy || document.hidden) return;
       try {
         busy = true;
-        feed = await api(BASE + "/board?limit=60");
+        feed = await api(base + (isAdmin ? "/board?limit=60" : "/member/board"));
         pollFailures = 0;
       } catch (err) {
         pollFailures += 1;
@@ -313,24 +314,48 @@
     const box = $("linkbox");
     function syncButtons() {
       const state = submitState(box.value, false);
-      $("btn-submit").disabled = state.disabled;
-      $("btn-preview").disabled = state.disabled;
-      $("input-hint").textContent = state.hint;
+      const disabled = state.disabled || submitting;
+      $("btn-submit").disabled = disabled;
+      $("btn-preview").disabled = disabled;
+      $("input-hint").textContent = submitting ? "正在提交，请稍候…" : state.hint;
+      $("input-hint").className = submitting ? "busy" : state.kind === "link" ? "ready" : "";
+      $("btn-submit").classList.toggle("is-ready", !disabled);
+      $("btn-submit").setAttribute("aria-disabled", String(disabled));
+      $("btn-submit").title = state.kind === "link" ? "链接已识别，点击提交到后台入库" : "请先粘贴有效链接";
     }
-    box.addEventListener("input", () => { clearPreview(); syncButtons(); });
+    function inputChanged() {
+      submitVersion++;
+      clearPreview();
+      syncButtons();
+    }
+    box.addEventListener("input", inputChanged);
+    box.addEventListener("paste", () => setTimeout(inputChanged, 0));
+    box.addEventListener("change", inputChanged);
+    box.addEventListener("blur", syncButtons);
+    box.addEventListener("compositionend", inputChanged);
+    box.addEventListener("keyup", syncButtons);
+    document.addEventListener("selectionchange", () => {
+      if (document.activeElement === box) syncButtons();
+    });
+    // 自动填充、密码管理器及部分手机浏览器不会可靠地发 input：短暂低频核对实际值。
+    let lastInput = box.value;
+    setInterval(() => {
+      if (box.value !== lastInput) { lastInput = box.value; inputChanged(); }
+    }, 500);
     syncButtons();
 
     async function submit(preview) {
       const text = box.value.trim();
-      if (!text) return;
-      $("btn-submit").disabled = true;
-      $("btn-preview").disabled = true;
+      if (!text || submitting) return;
+      submitting = true;
+      const version = ++submitVersion;
+      syncButtons();
       try {
         const body = { link: text, yes: !preview,
-          notify: !!($("notify-box") && $("notify-box").checked) };
+          notify: isAdmin };
         if (chosenTitle) Object.assign(body, { tmdb_id: chosenTitle.tmdb_id, kind: chosenTitle.kind });
         if (chosenTitle && !confirm("将本次提交的全部链接按《" + chosenTitle.title + "》处理，确认吗？")) return;
-        const result = await api(BASE + "/apply", { body });
+        const result = await api(base + (isAdmin ? "/apply" : "/member/apply"), { body });
         if (preview) {
           previewPlan = result.plan || null;
           renderPreview(previewPlan, result.message);
@@ -345,6 +370,7 @@
       } catch (err) {
         toast((preview ? "预演失败：" : "提交失败：") + err.message, 6500);
       } finally {
+        submitting = false;
         syncButtons();
       }
     }
@@ -395,8 +421,10 @@
     }
 
     async function confirmSubmit() {
-      const body = { link: box.value.trim(), yes: true,
-        notify: !!($("notify-box") && $("notify-box").checked) };
+      if (submitting) return;
+      submitting = true;
+      syncButtons();
+      const body = { link: box.value.trim(), yes: true, notify: isAdmin };
       if (previewPlan && previewPlan._chosen) {
         body.tmdb_id = previewPlan._chosen.tmdb_id;
         body.kind = previewPlan._chosen.kind;
@@ -404,7 +432,7 @@
       if (previewPlan && previewPlan._chosen && !confirm("确认按指定的作品提交本次全部链接？")) return;
       $("pv-submit") && ($("pv-submit").disabled = true);
       try {
-        const result = await api(BASE + "/apply", { body: body });
+        const result = await api(base + (isAdmin ? "/apply" : "/member/apply"), { body: body });
         clearPreview();
         box.value = "";
         setChosenTitle(null);
@@ -414,7 +442,9 @@
         loadStatus();
       } catch (err) {
         toast("提交失败：" + err.message, 6500);
-        $("pv-submit") && ($("pv-submit").disabled = false);
+      } finally {
+        submitting = false;
+        syncButtons();
       }
     }
 
@@ -437,7 +467,7 @@
         if (submit) submit.disabled = false;
         return;
       }
-      if (chip.dataset.cleanupOld) { await openOldCleanup(chip.dataset.cleanupOld); return; }
+      if (chip.dataset.cleanupOld && isAdmin) { await openOldCleanup(chip.dataset.cleanupOld); return; }
       if (chip.dataset.cancel) {
         if (!confirm("取消这批入库任务？已转存文件和检查点会保留；已提交的115云下载及共享扫描不会撤回。")) return;
         chip.disabled = true;
@@ -460,7 +490,7 @@
         }
         chip.disabled = true;
         try {
-          const result = await api(BASE + "/resume", { body: body });
+          const result = await api(base + (isAdmin ? "/resume" : "/member/resume"), { body: body });
           toast(result.message || "已重新排队");
           loadBoard();
         } catch (err) {
@@ -472,7 +502,11 @@
       if (chip.dataset.dismiss) {
         chip.disabled = true;
         try {
-          await api("/api/v1/jobs/" + encodeURIComponent(chip.dataset.dismiss) + "/dismiss", { body: {} });
+          if (isAdmin) {
+            await api("/api/v1/jobs/" + encodeURIComponent(chip.dataset.dismiss) + "/dismiss", { body: {} });
+          } else {
+            await api(base + "/member/dismiss", { body: { job_id: chip.dataset.dismiss } });
+          }
           toast("已忽略，不再催办");
           loadBoard();
         } catch (err) {
@@ -562,7 +596,8 @@
       $("title-results").innerHTML = "";
       $("title-search-note").textContent = "正在搜索 TMDB…";
       try {
-        const result = await api("/api/v1/search/titles", { body: { query, provider: "tmdb", save_history: false } });
+        const result = await api(isAdmin ? "/api/v1/search/titles" : base + "/member/search-title",
+          { body: isAdmin ? { query, provider: "tmdb", save_history: false } : { query, kind } });
         if (version !== searchVersion) return;
         const failed = (result.providers || []).find((p) => p.provider === "tmdb" && !p.success);
         if (failed) throw new Error(failed.message || "TMDB 暂时不可用，请稍后重试");
@@ -598,7 +633,7 @@
       if (!confirm("将原链接确认为《" + value.title + "》" + (value.year ? "（" + value.year + "）" : "") + "并重新排队，确认吗？")) return;
       button.disabled = true;
       try {
-        const result = await api(BASE + "/resume", { body: { job_id: searchTarget,
+        const result = await api(base + (isAdmin ? "/resume" : "/member/resume"), { body: { job_id: searchTarget,
           tmdb_id: value.tmdb_id, kind: value.kind } });
         $("title-dialog").close();
         toast(result.message || "已按确认作品重新排队");
@@ -656,8 +691,22 @@
     };
 
     /* ---------------- 启动 ---------------- */
-    loadStatus();
-    loadBoard();
+    async function boot() {
+      try {
+        const me = await api("/api/v1/auth/me");
+        isAdmin = me.role === "admin";
+      } catch (_) { isAdmin = false; }
+      memberView = !isAdmin;
+      window.p115MemberView = memberView;
+      document.body.classList.toggle("member-view", memberView);
+      if (memberView) {
+        document.querySelectorAll(".admin-only, #settings-panel, #maintenance, #cleanup-old-dialog").forEach((el) => { el.hidden = true; });
+        document.querySelector(".subtitle").textContent = "粘贴链接，自动识别并存入媒体库。共享队列中的片名和进度对成员可见。";
+        $("notify-box").checked = false;
+      }
+      loadStatus(); loadBoard();
+    }
+    boot();
     $("maintenance").addEventListener("toggle", () => {
       if ($("maintenance").open && !$("cleanup-lib").options.length) loadLibraries();
     });
@@ -677,6 +726,6 @@
     });
   })();
   </script>
-  <script src="settings.js?v=0.4.13"></script>
+  <script src="settings.js?v=0.5.4"></script>
 </body>
 </html>

@@ -4,8 +4,8 @@
   const BASE = "/api/v1/plugins/p115-import";
   const SETTINGS = BASE + "/settings";
   const $ = (id) => document.getElementById(id);
-  const fields = ["app_id", "login_app", "offline_enabled", "offline_retry", "wecom_entry", "dry_run"];
-  const switches = new Set(["offline_enabled", "offline_retry", "wecom_entry", "dry_run"]);
+  const fields = ["app_id", "login_app", "offline_enabled", "offline_retry", "dry_run"];
+  const switches = new Set(["offline_enabled", "offline_retry", "dry_run"]);
   let original = null;
   let originalView = null;
   let connection = null;
