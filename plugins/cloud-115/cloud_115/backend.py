@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import hashlib
 import html
@@ -16,6 +17,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from movieclaw_sdk import drives as dv
+from movieclaw_sdk.services import DrivePathCacheApi
 
 from .api import APP_VERSION, COOKIE_KEYS, Api115, pick_cookies, user_id_of
 from .oss import DEFAULT_BUCKET, Oss, UploadGone, part_size_for
@@ -112,8 +114,11 @@ class Pan115(dv.DriveBackend):
         hint="用 115 App 扫码。扫码登录比浏览器 Cookie 稳定：网页端的登录态会和浏览器互相踢下线。",
     )
 
-    def __init__(self, api: Api115 | None = None) -> None:
+    def __init__(self, api: Api115 | None = None, *, path_cache: DrivePathCacheApi | None = None) -> None:
         self._api = api or Api115()
+        self._path_cache = path_cache
+        self._path_revisions: dict[str, int] = {}
+        self._path_lock = asyncio.Lock()
         self._oss = Oss(self._api)
         self._flows: dict[str, dict[str, Any]] = {}
         self._pickcodes: dict[str, str] = {}
@@ -220,6 +225,7 @@ class Pan115(dv.DriveBackend):
         return dirs
 
     async def list_tree(self, account: dv.DriveAccount, dir_id: str) -> dv.RemoteTree:
+        revision = self._path_revisions.get(account.user_id, 0)
         cookies = self._cookies(account)
         parents: dict[str, tuple[str, str]] = {}  # 目录 id → (父目录 id, 名称)
         chain: list[dict[str, Any]] = []  # 列举响应顺带给的：根目录到被列目录的每一级
@@ -228,13 +234,62 @@ class Pan115(dv.DriveBackend):
             for item in items:
                 if _is_dir(item):
                     parents[str(item["cid"])] = (str(item.get("pid") or ""), _name(item))
+        listed_dirs = set(parents)
         files: list[tuple[dict[str, Any], str]] = []
         async for _, items in self._pages(cookies, dir_id, cur=0, show_dir=0):
             files.extend((item, str(item.get("cid"))) for item in items if not _is_dir(item))
-        # 整树列目录漏掉的（以防万一）：按祖先链补齐
-        for _, parent in files:
-            if parent != dir_id and parent not in parents:
-                await self._fill_ancestors(cookies, parent, parents)
+        missing = {parent for _, parent in files if parent != dir_id and parent not in parents}
+        cached = {}
+        if missing and self._path_cache:
+            cached = await self._path_cache.get(account=account.user_id, cids=missing)
+        for cached_chain in cached.values():
+            # 整树文件页仍看得到此目录时，旧的跨库路径不能阻止实时补链。
+            if dir_id != "0" and not any(cid == dir_id for cid, _ in cached_chain):
+                continue
+            pid = "0"
+            for cid, name in cached_chain:
+                if cid in parents and parents[cid] != (pid, name):
+                    break
+                pid = cid
+            else:
+                self._merge_chain(cached_chain, parents)
+
+        # 一个祖先响应可定位同级目录；同一个 pid 最多补列一次。
+        siblings_scanned: dict[str, bool] = {}
+        root_chain = self._chain(chain)
+        observed: dict[str, dv.DirectoryChain] = {}
+        if root_chain and root_chain[-1][0] == dir_id:
+            observed[dir_id] = root_chain
+        for parent in sorted(missing):
+            if parent not in parents:
+                await self._fill_ancestors(cookies, parent, parents, siblings_scanned, observed)
+        if revision != self._path_revisions.get(account.user_id, 0):
+            raise dv.Transient("115 目录在列举期间变更，请重试")
+        if self._path_cache:
+            if dir_id == "0" or (root_chain and root_chain[-1][0] == dir_id):
+                absolute: dict[str, dv.DirectoryChain] = {dir_id: root_chain}
+
+                def chain_of(cid: str, depth: int = 0) -> dv.DirectoryChain:
+                    if cid in absolute:
+                        return absolute[cid]
+                    if cid in observed:
+                        return observed[cid]
+                    if cid not in listed_dirs or depth > 64:
+                        return ()
+                    pid, name = parents[cid]
+                    base = chain_of(pid, depth + 1)
+                    if base or pid == dir_id:
+                        absolute[cid] = (*base, (cid, name))
+                    return absolute.get(cid, ())
+
+                for cid in listed_dirs:
+                    if full := chain_of(cid):
+                        observed[cid] = full
+            if observed:
+                async with self._path_lock:
+                    if revision != self._path_revisions.get(account.user_id, 0):
+                        raise dv.Transient("115 目录在列举期间变更，请重试")
+                    await self._path_cache.put(account=account.user_id, paths=observed)
         paths: dict[str, str | None] = {dir_id: ""}
 
         def path_of(cid: str, depth: int = 0) -> str | None:
@@ -275,13 +330,84 @@ class Pan115(dv.DriveBackend):
         )
         return dv.RemoteTree(files=tuple(out), dir_ids=dir_ids, path=path)
 
-    async def _fill_ancestors(self, cookies: dict[str, str], cid: str, parents: dict[str, tuple[str, str]]) -> None:
+    @staticmethod
+    def _chain(nodes: list[dict[str, Any]]) -> dv.DirectoryChain:
+        return tuple(
+            (str(node["cid"]), html.unescape(str(node.get("name") or "")))
+            for node in nodes if node.get("cid") is not None and str(node["cid"]) != "0"
+        )
+
+    @staticmethod
+    def _merge_chain(chain: dv.DirectoryChain, parents: dict[str, tuple[str, str]]) -> None:
+        pid = "0"
+        for cid, name in chain:
+            parents[cid] = (pid, name)
+            pid = cid
+
+    async def _fill_ancestors(
+        self,
+        cookies: dict[str, str],
+        cid: str,
+        parents: dict[str, tuple[str, str]],
+        siblings_scanned: dict[str, bool],
+        observed: dict[str, dv.DirectoryChain],
+    ) -> None:
         data = await self._api.files(cookies, cid=cid, offset=0, limit=1, nf=1, cur=1)
-        chain = data.get("path") or []
-        for node in chain:
-            node_id = str(node.get("cid"))
-            if node_id != "0" and node_id not in parents:
-                parents[node_id] = (str(node.get("pid") or "0"), html.unescape(str(node.get("name") or "")))
+        if str(data.get("cid")) != cid:
+            return
+        chain = self._chain(data.get("path") or [])
+        if not chain or chain[-1][0] != cid:
+            return
+        self._merge_chain(chain, parents)
+        observed[cid] = chain
+        base = chain[:-1]
+        pid = base[-1][0] if base else "0"
+        previous = siblings_scanned.get(pid)
+        if previous is None:
+            siblings_scanned[pid] = False
+            return
+        if previous:
+            return
+        siblings_scanned[pid] = True
+        # 只补第一页。其余缺失项仍可用原来的祖先查询，避免为大目录额外翻页。
+        siblings = await self._api.files(cookies, cid=pid, offset=0, nf=1, cur=1)
+        if str(siblings.get("cid")) == pid:
+            for item in siblings.get("data") or []:
+                if _is_dir(item) and str(item.get("pid")) == pid:
+                    sibling = str(item["cid"])
+                    name = _name(item)
+                    parents.setdefault(sibling, (pid, name))
+                    observed[sibling] = (*base, (sibling, name))
+
+    async def list_files(self, account: dv.DriveAccount, dir_id: str) -> dv.RemoteTree:
+        """列当前目录里的文件，路径链随第一页返回。"""
+        cookies = self._cookies(account)
+        files: list[dv.RemoteFile] = []
+        chain: dv.DirectoryChain = ()
+        async for data, items in self._pages(cookies, dir_id, cur=1, show_dir=0):
+            if not chain:
+                candidate = self._chain(data.get("path") or [])
+                if candidate and candidate[-1][0] == dir_id:
+                    chain = candidate
+            for item in items:
+                if _is_dir(item) or str(item.get("cid")) != dir_id:
+                    continue
+                remote_id = str(item["fid"])
+                if item.get("pc"):
+                    self._remember(remote_id, str(item["pc"]))
+                files.append(dv.RemoteFile(
+                    remote_id=remote_id, name=_name(item), size=int(item.get("s") or 0),
+                    sha1=str(item.get("sha") or "").upper() or None, parent_id=dir_id,
+                ))
+        if dir_id != "0" and not chain:
+            data = await self._api.files(cookies, cid=dir_id, offset=0, limit=1, nf=1, cur=1)
+            if str(data.get("cid")) != dir_id:
+                raise dv.NotFound("115 上没有这个目录")
+            chain = self._chain(data.get("path") or [])
+        path = (dv.RemoteDir(remote_id="0", name=""), *(
+            dv.RemoteDir(remote_id=cid, name=name) for cid, name in chain
+        ))
+        return dv.RemoteTree(files=tuple(files), path=path)
 
     async def changes(self, account: dv.DriveAccount, cursor: str | None) -> dv.ChangePage:
         cookies = self._cookies(account)
@@ -324,6 +450,12 @@ class Pan115(dv.DriveBackend):
             )
             if not is_dir and event.get("pick_code"):
                 self._remember(str(event["file_id"]), str(event["pick_code"]))
+        if self._path_cache:
+            dirs = {change.remote_id for change in changes if change.is_dir}
+            if dirs:
+                async with self._path_lock:
+                    self._path_revisions[account.user_id] = self._path_revisions.get(account.user_id, 0) + 1
+                    await self._path_cache.invalidate(account=account.user_id, cids=dirs)
         return dv.ChangePage(cursor=str(newest), changes=tuple(changes))
 
     async def ensure_dir(self, account: dv.DriveAccount, parent_id: str, path: str) -> str:
