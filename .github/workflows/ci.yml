@@ -28,11 +28,11 @@ permissions:
   contents: read
 
 env:
-  # MovieClaw v0.50.0: adds library.items.segments / library.segments.updated
-  # (needed by trim-media) and keeps playback stopped/completed contracts 1.1
-  # (movieclaw/MovieClaw#1063) required by trakt-sync 0.3.0.
+  # MovieClaw v0.52.4: includes job-handlers contract 1.3 (max_parallel),
+  # library.items.segments / library.segments.updated (trim-media), and
+  # playback stopped/completed contracts 1.1 (movieclaw/MovieClaw#1063).
   # Do not float this to a branch tip.
-  MOVIECLAW_REF: 4afc18515964c89de8e38f71cdc77c40515710ed
+  MOVIECLAW_REF: a0d34ff712537817e3d29b652c63024653302784
   # Shipped with every server release from the one after v0.39.0.
   HOST_CONSTRAINTS_URL: https://github.com/movieclaw/MovieClaw/releases/latest/download/host-constraints.txt
 
