@@ -24,9 +24,9 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # MovieClaw v0.50.0. The same pin as ci.yml; trakt-sync needs events 1.1,
-  # trim-media needs library segments.
-  MOVIECLAW_REF: 4afc18515964c89de8e38f71cdc77c40515710ed
+  # MovieClaw v0.52.4. The same pin as ci.yml; includes job-handlers 1.3,
+  # library segments (trim-media), and playback events 1.1 (trakt-sync).
+  MOVIECLAW_REF: a0d34ff712537817e3d29b652c63024653302784
   CATALOG_TAG: catalog
 
 jobs:
