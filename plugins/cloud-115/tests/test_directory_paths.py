@@ -3,13 +3,12 @@
 from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest import IsolatedAsyncioTestCase, mock
+from unittest import IsolatedAsyncioTestCase, mock, skipUnless
 
 import httpx
+from cloud_115 import apply
 from cloud_115.api import Api115
 from cloud_115.backend import Pan115
-from movieclaw_api.services.drives import path_cache
-from movieclaw_api.services.drives.path_cache import PathCache
 from movieclaw_sdk import drives as dv
 
 
@@ -55,7 +54,40 @@ def account():
 
 
 class DirectoryPathTest(IsolatedAsyncioTestCase):
+    async def test_apply_negotiates_cache_and_lists_without_it(self):
+        cache_key = getattr(dv, "DRIVE_PATH_CACHE", None)
+        ctx = mock.Mock()
+        cache = ctx.use.return_value.scoped.return_value
+        with mock.patch("cloud_115.Pan115", wraps=Pan115) as create_backend:
+            await apply.apply(ctx)
+        registry, backend_id, backend = ctx.contribute.call_args.args
+        assert registry == dv.DRIVE_BACKENDS
+        assert backend_id == "115"
+        assert isinstance(backend, Pan115)
+        if cache_key is None:
+            assert apply.inject == ()
+            ctx.use.assert_not_called()
+            create_backend.assert_called_once_with(path_cache=None)
+        else:
+            assert apply.inject == (cache_key,)
+            ctx.use.assert_called_once_with(cache_key)
+            ctx.use.return_value.scoped.assert_called_once_with(ctx)
+            create_backend.assert_called_once_with(path_cache=cache)
+
+        remote = Library115()
+        backend = Pan115(Api115(httpx.MockTransport(remote.respond)))
+        for _ in range(2):
+            remote.counts.clear()
+            tree = await backend.list_tree(account(), "10")
+            assert len(tree.files) == 11_512
+            assert remote.counts == {
+                "ancestors": 2, "direct_dirs": 1, "recursive_dirs": 1, "recursive_files": 32
+            }
+
+    @skipUnless(hasattr(dv, "DRIVE_PATH_CACHE"), "host has no persistent path cache")
     async def test_cold_warm_and_incremental_poll(self):
+        from movieclaw_api.services.drives.path_cache import PathCache
+
         remote = Library115()
         directory = self.enterContext(TemporaryDirectory())
         tmp_path = Path(directory)
@@ -109,7 +141,11 @@ class DirectoryPathTest(IsolatedAsyncioTestCase):
         }
 
 
+    @skipUnless(hasattr(dv, "DRIVE_PATH_CACHE"), "host has no persistent path cache")
     async def test_path_cache_limits_expiration_and_account_scope(self):
+        from movieclaw_api.services.drives import path_cache
+        from movieclaw_api.services.drives.path_cache import PathCache
+
         directory = self.enterContext(TemporaryDirectory())
         tmp_path = Path(directory)
         now = 100

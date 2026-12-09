@@ -3,13 +3,15 @@
 
 from __future__ import annotations
 
-from movieclaw_sdk import plugin
-from movieclaw_sdk.drives import DRIVE_BACKENDS, DRIVE_PATH_CACHE
+from movieclaw_sdk import drives, plugin
 
 from .backend import Pan115
 
+# The older host cannot export this RPC and must not see it in inject.
+_PATH_CACHE = getattr(drives, "DRIVE_PATH_CACHE", None)
 
-@plugin("cloud-115", title="115 网盘", inject=(DRIVE_PATH_CACHE,))
+
+@plugin("cloud-115", title="115 网盘", inject=(_PATH_CACHE,) if _PATH_CACHE is not None else ())
 async def apply(ctx) -> None:
-    cache = ctx.use(DRIVE_PATH_CACHE).scoped(ctx)
-    ctx.contribute(DRIVE_BACKENDS, "115", Pan115(path_cache=cache))
+    cache = ctx.use(_PATH_CACHE).scoped(ctx) if _PATH_CACHE is not None else None
+    ctx.contribute(drives.DRIVE_BACKENDS, "115", Pan115(path_cache=cache))

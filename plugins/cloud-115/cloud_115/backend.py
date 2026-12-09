@@ -13,14 +13,18 @@ import hashlib
 import html
 import secrets
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
 
 from movieclaw_sdk import drives as dv
-from movieclaw_sdk.services import DrivePathCacheApi
 
 from .api import APP_VERSION, COOKIE_KEYS, Api115, pick_cookies, user_id_of
 from .oss import DEFAULT_BUCKET, Oss, UploadGone, part_size_for
+
+if TYPE_CHECKING:
+    from movieclaw_sdk.services import DrivePathCacheApi
+
+DirectoryChain = tuple[tuple[str, str], ...]
 
 #: 扫码可选的登录端（同一端同一时间只能在线一个，新登录会踢掉旧的）
 APPS: tuple[dv.Choice, ...] = (
@@ -257,7 +261,7 @@ class Pan115(dv.DriveBackend):
         # 一个祖先响应可定位同级目录；同一个 pid 最多补列一次。
         siblings_scanned: dict[str, bool] = {}
         root_chain = self._chain(chain)
-        observed: dict[str, dv.DirectoryChain] = {}
+        observed: dict[str, DirectoryChain] = {}
         if root_chain and root_chain[-1][0] == dir_id:
             observed[dir_id] = root_chain
         for parent in sorted(missing):
@@ -267,9 +271,9 @@ class Pan115(dv.DriveBackend):
             raise dv.Transient("115 目录在列举期间变更，请重试")
         if self._path_cache:
             if dir_id == "0" or (root_chain and root_chain[-1][0] == dir_id):
-                absolute: dict[str, dv.DirectoryChain] = {dir_id: root_chain}
+                absolute: dict[str, DirectoryChain] = {dir_id: root_chain}
 
-                def chain_of(cid: str, depth: int = 0) -> dv.DirectoryChain:
+                def chain_of(cid: str, depth: int = 0) -> DirectoryChain:
                     if cid in absolute:
                         return absolute[cid]
                     if cid in observed:
@@ -331,14 +335,14 @@ class Pan115(dv.DriveBackend):
         return dv.RemoteTree(files=tuple(out), dir_ids=dir_ids, path=path)
 
     @staticmethod
-    def _chain(nodes: list[dict[str, Any]]) -> dv.DirectoryChain:
+    def _chain(nodes: list[dict[str, Any]]) -> DirectoryChain:
         return tuple(
             (str(node["cid"]), html.unescape(str(node.get("name") or "")))
             for node in nodes if node.get("cid") is not None and str(node["cid"]) != "0"
         )
 
     @staticmethod
-    def _merge_chain(chain: dv.DirectoryChain, parents: dict[str, tuple[str, str]]) -> None:
+    def _merge_chain(chain: DirectoryChain, parents: dict[str, tuple[str, str]]) -> None:
         pid = "0"
         for cid, name in chain:
             parents[cid] = (pid, name)
@@ -350,7 +354,7 @@ class Pan115(dv.DriveBackend):
         cid: str,
         parents: dict[str, tuple[str, str]],
         siblings_scanned: dict[str, bool],
-        observed: dict[str, dv.DirectoryChain],
+        observed: dict[str, DirectoryChain],
     ) -> None:
         data = await self._api.files(cookies, cid=cid, offset=0, limit=1, nf=1, cur=1)
         if str(data.get("cid")) != cid:
@@ -383,7 +387,7 @@ class Pan115(dv.DriveBackend):
         """列当前目录里的文件，路径链随第一页返回。"""
         cookies = self._cookies(account)
         files: list[dv.RemoteFile] = []
-        chain: dv.DirectoryChain = ()
+        chain: DirectoryChain = ()
         async for data, items in self._pages(cookies, dir_id, cur=1, show_dir=0):
             if not chain:
                 candidate = self._chain(data.get("path") or [])
