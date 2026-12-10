@@ -1,0 +1,10 @@
+{
+  "author": "Migflyway",
+  "author_url": "https://github.com/Migflyway",
+  "license": "见仓库许可证",
+  "origin": "official",
+  "summary": "订阅蜜柑计划番剧 RSS，自动跨季换算集号，经插件事件交由网盘投递落盘入库。",
+  "category": "library",
+  "icon": "web/icon.svg",
+  "screenshots": []
+}

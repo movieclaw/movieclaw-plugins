@@ -1,0 +1,10 @@
+{
+  "author": "Migflyway",
+  "author_url": "https://github.com/Migflyway",
+  "license": "见仓库许可证",
+  "origin": "official",
+  "summary": "接收磁力/ED2K 或跨插件事件投递至 115，自动整形重命名、写侧车并定向扫库。",
+  "category": "library",
+  "screenshots": [],
+  "icon": "web/icon.svg"
+}

@@ -1,0 +1,36 @@
+[plugin]
+id = "pan-deliver"
+title = "网盘投递"
+version = "0.1.26"
+entry = "pan_deliver_entry"
+runtime = "inline"
+sdk = "^1.0"
+description = "将磁力或 ED2K 投递至 115，确认文件落地后写入电影或电视剧侧车并触发扫描。"
+
+[requires]
+"host-ops" = "^1.0"
+"plugin-routes" = "^1.0"
+"plugin-events" = "^1.0"
+"job-handlers" = "^1.3"
+"kernel/durable-events" = "^1.0"
+
+[permissions]
+operations = ["library.scan.start", "library.list", "library.items.list", "library.items.get", "jobs.show", "jobs.list"]
+network = true
+
+[[events]]
+name = "pan-deliver.delivery-finished"
+title = "网盘投递终态回执"
+
+[[events]]
+name = "pan-deliver.scan-failed"
+title = "投递后扫库失败"
+
+[[notifications]]
+event = "pan-deliver.scan-failed"
+title = "《{title}》投递已落盘但扫库失败"
+body = "媒体库 #{library_id} 重试 {attempts} 次仍未扫库成功：{error}"
+audience = "admins"
+level = "active"
+default = true
+open = "plugin"
