@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>网盘投递</title>
+  <style>
+    :root {
+      --bg-card: rgba(255, 255, 255, 0.04);
+      --bg-card-hover: rgba(255, 255, 255, 0.07);
+      --bg-input: rgba(0, 0, 0, 0.22);
+      --radius: 12px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px 24px 40px;
+      background: transparent;
+      color: var(--mc-text, #f2f4f8);
+      font-family: var(--mc-font, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; }
+    .header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 12px; margin-bottom: 18px;
+    }
+    .title-group h1 { margin: 0; font-size: 22px; font-weight: 600; }
+    .sub { color: var(--mc-text-muted, #9aa4b2); font-size: 13px; margin-top: 2px; }
+    .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .btn {
+      border: 1px solid var(--mc-line, rgba(255,255,255,0.14));
+      background: var(--bg-card);
+      color: inherit;
+      padding: 7px 14px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 13px;
+      text-decoration: none;
+      display: inline-flex; align-items: center; gap: 6px;
+    }
+    .btn:hover { background: var(--bg-card-hover); }
+    .tabs {
+      display: flex; gap: 6px; border-bottom: 1px solid var(--mc-line, rgba(255,255,255,0.12));
+      margin-bottom: 18px;
+    }
+    .tab {
+      background: none; border: none; color: var(--mc-text-muted, #9aa4b2);
+      padding: 10px 16px; cursor: pointer; font-size: 14px; font-weight: 500;
+      border-bottom: 2px solid transparent; margin-bottom: -1px;
+    }
+    .tab.active { color: var(--mc-text, #fff); border-bottom-color: var(--mc-accent, #f97316); }
+    .section {
+      background: var(--bg-card); border: 1px solid var(--mc-line, rgba(255,255,255,0.1));
+      border-radius: var(--radius); padding: 16px; margin-bottom: 16px;
+    }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
+    .field { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 160px; }
+    .field.narrow { flex: 0 0 130px; min-width: 110px; }
+    .field label { font-size: 12px; color: var(--mc-text-muted, #9aa4b2); }
+    input, select {
+      background: var(--bg-input); color: inherit;
+      border: 1px solid var(--mc-line, rgba(255,255,255,0.15));
+      border-radius: 8px; padding: 8px 10px; font-size: 13px; width: 100%;
+    }
+    .badge {
+      display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 500;
+      background: rgba(255,255,255,0.08);
+    }
+    .badge.info { background: rgba(59,130,246,0.18); color: #60a5fa; }
+    .badge.warn { background: rgba(251,191,36,0.18); color: var(--mc-warn, #fbbf24); }
+    .badge.danger { background: rgba(248,113,113,0.18); color: var(--mc-danger, #f87171); }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td {
+      text-align: left; padding: 8px 10px;
+      border-bottom: 1px solid var(--mc-line, rgba(255,255,255,0.08));
+      vertical-align: top;
+    }
+    th { color: var(--mc-text-muted, #9aa4b2); font-weight: 500; font-size: 12px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; word-break: break-all; }
+    .empty { text-align: center; color: var(--mc-text-muted, #9aa4b2); padding: 36px 16px; }
+    .toast {
+      position: fixed; right: 20px; bottom: 20px; padding: 10px 16px; border-radius: 10px;
+      background: #1f2937; color: #fff; border: 1px solid rgba(255,255,255,0.15);
+      box-shadow: 0 8px 24px rgba(0,0,0,0.35); display: none; z-index: 50; max-width: 420px;
+    }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="header">
+    <div class="title-group">
+      <h1>网盘投递</h1>
+      <div class="sub" id="statusLine">115 离线投递、侧车整理、定向扫库与运行日志</div>
+    </div>
+    <div class="actions">
+      <a class="btn" href="/tasks" target="_top">任务中心</a>
+      <a class="btn" href="/settings/plugins" target="_top">插件设置</a>
+    </div>
+  </div>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="logs">日志</button>
+  </div>
+
+  <div class="section">
+    <div class="row" style="margin-bottom:12px;">
+      <div class="field narrow">
+        <label>级别过滤</label>
+        <select id="lLevel" onchange="loadLogs()">
+          <option value="INFO">INFO 及以上</option>
+          <option value="WARN">WARN 及以上</option>
+          <option value="ERROR">仅 ERROR</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>关键字筛选（模块 / 消息 / 上下文）</label>
+        <input id="lQuery" placeholder="如 job_、btih、scan、staging、rate..." onkeydown="if(event.key==='Enter')loadLogs()" />
+      </div>
+      <div class="field narrow">
+        <label>显示条数</label>
+        <select id="lLimit" onchange="loadLogs()">
+          <option value="50">最近 50 条</option>
+          <option value="100" selected>最近 100 条</option>
+          <option value="200">最近 200 条</option>
+          <option value="500">最近 500 条</option>
+        </select>
+      </div>
+      <button class="btn" onclick="loadLogs()">刷新</button>
+    </div>
+    <div class="sub" id="logsMeta" style="margin-bottom:8px;">正在读取日志...</div>
+    <div style="overflow-x:auto;">
+      <table>
+        <thead>
+          <tr>
+            <th style="width:148px;">时间</th>
+            <th style="width:68px;">级别</th>
+            <th style="width:92px;">模块</th>
+            <th>消息与上下文</th>
+          </tr>
+        </thead>
+        <tbody id="logsBody"></tbody>
+      </table>
+    </div>
+    <div id="logsEmpty" class="empty" style="display:none;">暂无匹配日志</div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script src="logic.js"></script>
+<script>
+const API = "/api/v1/plugins/pan-deliver";
+
+function toast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.style.display = "block";
+  clearTimeout(window._toastTimer);
+  window._toastTimer = setTimeout(() => { el.style.display = "none"; }, 3500);
+}
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+}
+
+async function req(path) {
+  const res = await fetch(`${API}${path}`, { headers: { "Content-Type": "application/json" } });
+  const text = await res.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch {}
+  if (!res.ok) {
+    if (res.status === 403) throw new Error("需要管理员权限才能查看插件日志");
+    throw new Error((json && (json.detail || json.message)) || `请求失败（HTTP ${res.status}）`);
+  }
+  return json && json.data !== undefined ? json.data : json;
+}
+
+async function loadLogs() {
+  const level = document.getElementById("lLevel").value;
+  const q = document.getElementById("lQuery").value.trim();
+  const limit = document.getElementById("lLimit").value || "100";
+  const qs = new URLSearchParams({ limit });
+  if (level) qs.set("level", level);
+  if (q) qs.set("q", q);
+  try {
+    const data = await req(`/logs?${qs.toString()}`);
+    const items = data.items || [];
+    document.getElementById("logsMeta").textContent =
+      `匹配 ${data.total ?? items.length} 条 · 缓冲 ${data.buffer_size ?? items.length}/${data.max_entries ?? 500} · 记录级别 ${data.log_level || "INFO"} · 落盘 ${data.path || "logs/ring.jsonl"}`;
+    const tbody = document.getElementById("logsBody");
+    const empty = document.getElementById("logsEmpty");
+    if (!items.length) {
+      tbody.innerHTML = "";
+      empty.style.display = "block";
+      return;
+    }
+    empty.style.display = "none";
+    tbody.innerHTML = items.map((it) => {
+      const m = logLevelMeta(it.level);
+      const ctxLine = formatLogContext(it.context);
+      const t = (it.time || "").replace("T", " ").slice(0, 19);
+      return `
+        <tr>
+          <td class="mono">${esc(t)}</td>
+          <td><span class="badge ${m.cls}">${m.label}</span></td>
+          <td class="mono">${esc(it.module || "-")}</td>
+          <td>
+            <div>${esc(it.message || "")}</div>
+            ${ctxLine ? `<div class="sub mono">${esc(ctxLine)}</div>` : ""}
+          </td>
+        </tr>
+      `;
+    }).join("");
+  } catch (e) {
+    document.getElementById("logsMeta").textContent = e.message;
+    toast(e.message);
+  }
+}
+
+loadLogs();
+</script>
+</body>
+</html>
