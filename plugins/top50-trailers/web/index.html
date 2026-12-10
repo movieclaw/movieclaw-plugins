@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Top50 预告片</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main>
+    <section id="hero" class="hero" aria-label="当前预告片" hidden>
+      <header class="hero-heading">
+        <div>
+          <h1 id="current-title"></h1>
+          <p id="current-meta" class="meta"></p>
+        </div>
+        <div id="current-action"></div>
+      </header>
+      <p id="current-overview" class="summary"></p>
+      <div id="player" class="player"></div>
+    </section>
+    <header id="heading" class="page-heading">
+      <div>
+        <h2>即将上映</h2>
+        <p id="cache-progress" role="status">正在读取缓存进度…</p>
+      </div>
+      <div class="page-actions">
+        <label id="region-setting" hidden>上映地区
+          <select id="region">
+            <option value="CN">中国大陆</option><option value="US">美国</option>
+            <option value="HK">中国香港</option><option value="TW">中国台湾</option>
+            <option value="JP">日本</option><option value="KR">韩国</option>
+            <option value="GB">英国</option><option value="ALL">不限</option>
+          </select>
+        </label>
+        <button id="clear" class="button" type="button" hidden>清理预告片缓存</button>
+      </div>
+    </header>
+    <p id="notice" role="status"></p>
+    <section id="view" aria-label="即将上映" aria-busy="true">
+      <div class="grid" aria-hidden="true">
+        <div class="skeleton-card"></div>
+        <div class="skeleton-card"></div>
+        <div class="skeleton-card"></div>
+        <div class="skeleton-card"></div>
+        <div class="skeleton-card"></div>
+        <div class="skeleton-card"></div>
+      </div>
+    </section>
+  </main>
+  <dialog id="subscribe-dialog" aria-labelledby="subscribe-title">
+    <form id="subscribe-form">
+      <p class="meta">预告片榜单</p>
+      <h2 id="subscribe-title">订阅影片</h2>
+      <p id="subscribe-movie"></p>
+      <label id="library-field" hidden>入库到 <select id="subscription-library"></select></label>
+      <label id="quality-field" hidden>画质
+        <select id="subscription-quality">
+          <option value="">沿用宿主偏好</option>
+          <option value="1080p">1080p</option>
+          <option value="2160p">4K（2160p）</option>
+        </select>
+      </label>
+      <p id="subscribe-status" role="status"></p>
+      <div class="dialog-actions">
+        <a id="subscription-manage" class="button" target="_top" hidden>管理订阅</a>
+        <button id="subscription-cancel" type="button" class="button">关闭</button>
+        <button id="subscription-confirm" type="submit" class="button btn-accent media-cta" hidden>确认订阅</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>
