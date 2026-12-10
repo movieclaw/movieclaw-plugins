@@ -93,7 +93,7 @@ async def public_upcoming(client, today, genre_names, region):
         )
 
     english = {}
-    if any(needs_english(raw) for _, raw in rows):
+    if any(raw.get("original_language") != "en" for _, raw in rows):
         try:
             localized = await load("en-US")
             english = {
@@ -120,6 +120,9 @@ async def public_upcoming(client, today, genre_names, region):
             "title_ref": f"tmdb:movie:{movie_id}",
             "title": title,
             "original_title": original or title,
+            "original_language": raw.get("original_language"),
+            "english_title": english.get(movie_id)
+            or (original if raw.get("original_language") == "en" else None),
             "poster_url": f"{DEFAULT_IMAGE_BASE_URL}/w500{raw['poster_path']}",
             "backdrop_url": f"{DEFAULT_IMAGE_BASE_URL}/w1280{backdrop}" if backdrop else None,
             "genres": [

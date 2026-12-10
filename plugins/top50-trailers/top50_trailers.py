@@ -13,9 +13,10 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from top50_cache import CacheQuotaError, OutsideRankingError, RingLog, TrailerCache
 from top50_precache import Precache, TrailerUnavailable
+from top50_sources import CHANNELS, TrailerError, TrailerSources, search_match
 from top50_upcoming import SOURCE, UpcomingError, fetch_upcoming
 
 from movieclaw_api.plugins.keys import PLUGIN_FILES, PLUGIN_ROUTES
@@ -31,9 +32,7 @@ DISCOVERY_OPS = (
     "discover.filter-options",
     "discover.get-title-details",
 )
-VIDEO_KEY = re.compile(r"[A-Za-z0-9_-]{11}")
 FRAGMENT_CONCURRENCY = 4
-TRAILER_KINDS = {"Trailer", "Teaser", "预告片", "先导预告"}
 
 
 class Settings(BaseModel):
@@ -65,8 +64,27 @@ class Settings(BaseModel):
         title="榜单地区",
         description="不限会合并七个地区，并按上映日期排序。",
     )
+    tmdb_api_key: SecretStr = Field(
+        default=SecretStr(""),
+        title="TMDB API Key（可选）",
+        description="用于读取 TMDB 完整视频元数据；留空使用公开视频页。",
+    )
+    trailer_channel_priority: str = Field(
+        default=",".join(CHANNELS),
+        title="预告片渠道优先级",
+        description="用逗号分隔：tmdb_official、tmdb_teaser、youtube_search、homepage。",
+    )
+    trailer_youtube_search: bool = Field(default=True, title="启用 YouTube 预告片搜索")
     log_level: Literal["INFO", "WARNING", "ERROR"] = Field(default="INFO", title="日志级别")
     log_max_entries: int = Field(default=500, ge=10, le=5000, title="最多保留日志条数")
+
+    @field_validator("trailer_channel_priority")
+    @classmethod
+    def validate_channel_priority(cls, value):
+        channels = [channel.strip() for channel in value.replace("，", ",").split(",")]
+        if len(channels) != len(CHANNELS) or set(channels) != set(CHANNELS):
+            raise ValueError("每个预告片渠道必须出现一次")
+        return ",".join(channels)
 
     @field_validator("download_proxy")
     @classmethod
@@ -90,11 +108,7 @@ class Settings(BaseModel):
         return url
 
 
-class TrailerError(Exception):
-    pass
-
-
-def resolve_video(key, proxy):
+def extract_video(url, proxy, *, search=False, match=None):
     from yt_dlp import YoutubeDL
     from yt_dlp.utils import DownloadError
 
@@ -122,18 +136,22 @@ def resolve_video(key, proxy):
         "format_sort": ["height", "vcodec:h264", "acodec:aac"],
         "format_sort_force": True,
     }
-    if not shutil.which("ffmpeg"):
-        options["format"] = (
-            "b[height<=1080][protocol=https][ext=mp4][vcodec^=avc1][acodec^=mp4a]"
-        )
+    if search:
+        options.update(extract_flat="in_playlist", playlistend=12, check_formats=False)
+    elif not shutil.which("ffmpeg"):
+        options["format"] = "b[height<=1080][protocol=https][ext=mp4][vcodec^=avc1][acodec^=mp4a]"
     try:
         with YoutubeDL(options) as downloader:
-            info = downloader.extract_info(f"https://www.youtube.com/watch?v={key}", download=False)
+            info = downloader.extract_info(url, download=False)
     except (DownloadError, RuntimeError, ValueError) as exc:
-        message = "YouTube 暂无可缓存的 MP4，或服务器无法访问该预告片"
+        message = "视频平台暂无可缓存的 MP4，或服务器无法访问该预告片"
         if not shutil.which("ffmpeg"):
             message += "。宿主缺少 FFmpeg，仅支持单文件 H.264/AAC MP4"
         raise TrailerError(message) from exc
+    if search:
+        return [row for row in (info or {}).get("entries", []) if row]
+    if match and not search_match(info, match, full=True):
+        raise TrailerError("搜索候选与影片不符")
     return info.get("requested_formats") or [info]
 
 
@@ -196,9 +214,9 @@ async def mux_video(formats, stream, limit, proxy):
         return size
 
 
-async def download_video(key, stream, limit, *, proxy):
+async def download_video(url, stream, limit, *, proxy, match=None):
     for attempt in range(2):
-        formats = await asyncio.to_thread(resolve_video, key, proxy)
+        formats = await asyncio.to_thread(extract_video, url, proxy, match=match)
         first = formats[0]
         try:
             if (
@@ -284,8 +302,10 @@ async def stream_video(media, stream, limit, proxy):
             offsets = range(first, min(total, first + batch_size), chunk_size)
             buffers = [BytesIO() for _ in offsets]
             results = await asyncio.gather(
-                *(read(client, offset, buffer, total)
-                  for offset, buffer in zip(offsets, buffers, strict=True)),
+                *(
+                    read(client, offset, buffer, total)
+                    for offset, buffer in zip(offsets, buffers, strict=True)
+                ),
                 return_exceptions=True,
             )
             for result, buffer in zip(results, buffers, strict=True):
@@ -311,9 +331,25 @@ async def apply(ctx: Context):
     ops = await ctx.use(HOST_OPS).client(ctx)
     log = RingLog(files, settings, ctx.logger)
     proxy = settings.download_proxy
-    download = partial(download_video, proxy=proxy)
+
+    async def search(title):
+        async with asyncio.timeout(30):
+            return await asyncio.to_thread(
+                extract_video, f"ytsearch12:{title} official trailer", proxy, search=True
+            )
+
+    sources = TrailerSources(
+        files,
+        files.path("plugin", "trailer-search-v4.json"),
+        ops,
+        settings,
+        log,
+        partial(download_video, proxy=proxy),
+        search,
+    )
+    await sources.load()
     cache = TrailerCache(
-        files, settings.cache_max_mb * 1024**2, log, download, settings.precache_concurrency
+        files, settings.cache_max_mb * 1024**2, log, sources.save, settings.precache_concurrency
     )
     await log.load()
     await log.write("cache_downloader_ready", ffmpeg_available=bool(shutil.which("ffmpeg")))
@@ -367,12 +403,7 @@ async def apply(ctx: Context):
         return precache.status()
 
     async def find_key(movie_id, title):
-        details = await ops.call("discover.get-title-details", {"title_ref": title["title_ref"]})
-        for video in details["videos"]:
-            if video["kind"] in TRAILER_KINDS and VIDEO_KEY.fullmatch(video["key"]):
-                await log.write("download_started", tmdb_id=movie_id, proxy_used=bool(proxy))
-                return video["key"]
-        raise TrailerUnavailable("TMDB 暂无这部电影的预告片")
+        return movie_id, title
 
     @member.post("/prepare/{movie_id}", operation_id=f"plugins.{ID}.prepare")
     async def prepare(movie_id: int) -> dict:
