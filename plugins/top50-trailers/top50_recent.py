@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 import re
+import time
 from datetime import date, datetime, timedelta
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
@@ -248,14 +249,23 @@ async def fetch_recent(search, inspect, ops, files, allow, deny, *, today=None):
             films.setdefault(tokens(film_name(row["title"])), row)
         return films
 
+    compute_started = time.monotonic()
+    search_started = time.monotonic()
     await discover(QUERIES, CHANNELS)
     films = await ranked()
+    search_seconds = time.monotonic() - search_started
+    match_started = time.monotonic()
     titles, match_stats = await enrich_ranked(list(films.values()), ops, files)
+    match_seconds = time.monotonic() - match_started
     extra = len(titles) < RANK_LIMIT or raw_count < 600
     if extra:
+        search_started = time.monotonic()
         await discover(MORE_QUERIES, query_limit=64)
         films = await ranked()
+        search_seconds += time.monotonic() - search_started
+        match_started = time.monotonic()
         titles, next_stats = await enrich_ranked(list(films.values()), ops, files)
+        match_seconds += time.monotonic() - match_started
         next_stats["metadata_calls"] += match_stats["metadata_calls"]
         match_stats = next_stats
     if not successful_searches:
@@ -269,6 +279,9 @@ async def fetch_recent(search, inspect, ops, files, allow, deny, *, today=None):
         "failed_searches": failed_searches,
         "inspection_failures": inspection_failures,
         "extended": extra,
+        "search_ms": round(search_seconds * 1000, 1),
+        "match_ms": round(match_seconds * 1000, 1),
+        "compute_ms": round((time.monotonic() - compute_started) * 1000, 1),
         **match_stats,
     }
 

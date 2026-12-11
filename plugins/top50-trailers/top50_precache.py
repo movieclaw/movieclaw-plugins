@@ -63,6 +63,8 @@ class Precache:
         return (midnight + timedelta(days=1) - now).total_seconds() if now.hour >= 6 else 0
 
     async def run(self, refresh, find_key):
+        if self.interval >= 600:
+            await asyncio.sleep(3)
         while True:
             started = time.monotonic()
             self.wake.clear()

@@ -1,11 +1,15 @@
 """YouTube 电影预告榜单及本地预告片缓存。"""
 
 import asyncio
+import gzip
+import hashlib
 import json
 import re
 import shutil
 import tempfile
 import time
+import tomllib
+from collections import deque
 from contextlib import suppress
 from functools import partial
 from io import BytesIO
@@ -14,7 +18,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 import httpx
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from top50_cache import CacheQuotaError, OutsideRankingError, RingLog, TrailerCache, atomic_write
 from top50_precache import Precache, TrailerUnavailable
@@ -106,7 +110,150 @@ class YoutubeAccessError(TrailerError):
 
 
 YOUTUBE_PAUSE_SECONDS = 15 * 60
+RANKING_TTL_SECONDS = 6 * 3600
+REFRESH_ERROR_BACKOFF_SECONDS = 300
 YOUTUBE_UNAVAILABLE = "YouTube 暂时限制此出口的新下载，已缓存预告片仍可播放。"
+PLUGIN_DIR = Path(__file__).resolve().parent
+ASSET_TYPES = {
+    "app.js": "text/javascript; charset=utf-8",
+    "style.css": "text/css; charset=utf-8",
+}
+
+
+def _plugin_version() -> str:
+    manifest = PLUGIN_DIR / "movieclaw-plugin.toml"
+    with suppress(OSError, ValueError, KeyError):
+        return str(tomllib.loads(manifest.read_text(encoding="utf-8"))["plugin"]["version"])
+    return "0.1.19"
+
+
+def _minify_css(source: str) -> str:
+    text = re.sub(r"/\*.*?\*/", "", source, flags=re.S)
+    text = re.sub(r"\s+", " ", text).strip()
+    text = re.sub(r"\s*([{}:;,])\s*", r"\1", text)
+    return text.replace(";}", "}")
+
+
+def _minify_js(source: str) -> str:
+    lines = []
+    for raw in source.splitlines():
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("//"):
+            continue
+        lines.append(stripped)
+    return "\n".join(lines)
+
+
+def _load_assets() -> tuple[dict[str, dict], dict]:
+    bundle = {}
+    summary = {"raw_bytes": 0, "minified_bytes": 0, "gzip_bytes": 0, "files": {}}
+    web_dir = PLUGIN_DIR / "web"
+    for name, media_type in ASSET_TYPES.items():
+        path = web_dir / name
+        if not path.is_file():
+            continue
+        raw = path.read_bytes()
+        text = raw.decode("utf-8")
+        minified = (_minify_css(text) if name.endswith(".css") else _minify_js(text)).encode(
+            "utf-8"
+        )
+        compressed = gzip.compress(minified, compresslevel=6)
+        etag = f'"{hashlib.sha256(minified).hexdigest()[:16]}"'
+        bundle[name] = {
+            "media_type": media_type,
+            "body": minified,
+            "gzip": compressed,
+            "etag": etag,
+        }
+        summary["raw_bytes"] += len(raw)
+        summary["minified_bytes"] += len(minified)
+        summary["gzip_bytes"] += len(compressed)
+        summary["files"][name] = {
+            "raw_bytes": len(raw),
+            "minified_bytes": len(minified),
+            "gzip_bytes": len(compressed),
+        }
+    return bundle, summary
+
+
+class PerfTracker:
+    """Always-on lightweight performance metrics for cold/warm startup and requests."""
+
+    def __init__(self, version: str, assets_summary: dict):
+        self.version = version
+        self.started_mono = time.monotonic()
+        self.started_at = time.time()
+        self.startup: dict = {}
+        self.first_request: dict | None = None
+        self.ranking_compute: dict = {
+            "last_ms": None,
+            "search_ms": None,
+            "match_ms": None,
+            "last_status": "idle",
+            "last_error": None,
+            "last_at": None,
+            "refresh_count": 0,
+            "refresh_failures": 0,
+        }
+        self.requests: dict[str, dict] = {}
+        self.assets = assets_summary
+        self.client_recent: deque[dict] = deque(maxlen=10)
+
+    def record_request(self, name: str, elapsed_ms: float, *, extra: dict | None = None):
+        rounded = round(elapsed_ms, 2)
+        if self.first_request is None:
+            self.first_request = {
+                "endpoint": name,
+                "since_startup_ms": round((time.monotonic() - self.started_mono) * 1000, 1),
+                "duration_ms": rounded,
+            }
+        bucket = self.requests.setdefault(
+            name, {"count": 0, "total_ms": 0.0, "last_ms": 0.0, "max_ms": 0.0}
+        )
+        bucket["count"] += 1
+        bucket["total_ms"] += elapsed_ms
+        bucket["last_ms"] = rounded
+        bucket["max_ms"] = max(bucket["max_ms"], rounded)
+        if extra:
+            for key, value in extra.items():
+                if isinstance(value, int) and key.endswith("_hits"):
+                    bucket[key] = bucket.get(key, 0) + value
+                else:
+                    bucket[key] = value
+
+    def snapshot(self, *, next_refresh_in_s: float) -> dict:
+        reqs = {}
+        for name, bucket in self.requests.items():
+            count = bucket["count"]
+            entry = {k: v for k, v in bucket.items() if k != "total_ms"}
+            entry["avg_ms"] = round(bucket["total_ms"] / count, 2) if count else 0.0
+            reqs[name] = entry
+        return {
+            "version": self.version,
+            "uptime_s": round(time.monotonic() - self.started_mono, 1),
+            "startup": self.startup,
+            "first_request": self.first_request,
+            "ranking_compute": {
+                **self.ranking_compute,
+                "next_refresh_in_s": max(0, round(next_refresh_in_s)),
+            },
+            "requests": reqs,
+            "assets": self.assets,
+            "client_recent": list(self.client_recent),
+        }
+
+
+class ClientPerfReport(BaseModel):
+    assets_bytes: int | None = None
+    assets_ms: float | None = None
+    ranking_api_ms: float | None = None
+    ranking_source: str | None = None
+    cards10_ms: float | None = None
+    video_prepare_ms: float | None = None
+    video_first_frame_ms: float | None = None
+    first_screen_ms: float | None = None
+    viewport_w: int | None = None
+    viewport_h: int | None = None
 
 
 def youtube_access_limited(message):
@@ -549,6 +696,13 @@ async def apply(ctx: Context):
     def channels(value):
         return {part.strip().casefold() for part in value.replace("，", ",").split(",")} - {""}
 
+    t_boot = time.monotonic()
+    version = _plugin_version()
+    t_assets0 = time.monotonic()
+    asset_bundle, asset_summary = _load_assets()
+    assets_load_ms = round((time.monotonic() - t_assets0) * 1000, 1)
+    perf = PerfTracker(version, asset_summary)
+
     cache = TrailerCache(
         files,
         settings.cache_max_mb * 1024**2,
@@ -556,21 +710,31 @@ async def apply(ctx: Context):
         partial(save_video, proxy=proxy, log=log, formats_cache=formats_cache, resolver=resolver),
         settings.precache_concurrency,
     )
+    t_log0 = time.monotonic()
     await log.load()
+    log_load_ms = round((time.monotonic() - t_log0) * 1000, 1)
     await log.write("cache_downloader_ready", ffmpeg_available=bool(shutil.which("ffmpeg")))
+    t_cache0 = time.monotonic()
     await cache.load()
+    cache_load_ms = round((time.monotonic() - t_cache0) * 1000, 1)
     precache = Precache(cache, settings, log)
+    t_precache0 = time.monotonic()
     await precache.load()
+    precache_load_ms = round((time.monotonic() - t_precache0) * 1000, 1)
     catalog_lock = asyncio.Lock()
     titles = {}
     region_counts = {}
     expires = 0.0
+    next_refresh_attempt = 0.0
     refresh_task = None
     recovered = False
     allow = channels(settings.youtube_channel_allowlist)
     deny = channels(settings.youtube_channel_denylist)
     filters = [sorted(allow), sorted(deny)]
     snapshot = files.path("plugin", "youtube-ranked-v1.json")
+    t_snap0 = time.monotonic()
+    snapshot_age_s = None
+    snapshot_stale = False
     if await files.stat(snapshot):
         with await files.open(snapshot, "rb") as stream, suppress(ValueError, TypeError, KeyError):
             saved = json.load(stream)
@@ -582,36 +746,95 @@ async def apply(ctx: Context):
                 and all(ref.startswith(("tmdb:movie:", "tmdb:tv:")) for ref in refs if ref)
                 and all(refs)
                 and saved["filters"] == filters
-                and 0 <= time.time() - saved["saved_at"] < 21600
             ):
+                age = max(0.0, time.time() - float(saved.get("saved_at", 0)))
+                snapshot_age_s = round(age, 1)
                 titles = {int(row["cache_id"]): row for row in rows}
                 region_counts = saved["discovery"]
-                recovered = True
-        if recovered:
+                if age < RANKING_TTL_SECONDS:
+                    expires = time.monotonic() + (RANKING_TTL_SECONDS - age)
+                    recovered = False
+                else:
+                    # Keep the last successful snapshot as an instant offline/rate-limit fallback.
+                    recovered = True
+                    snapshot_stale = True
+        if titles:
             await cache.sync_ranking(titles)
-            await log.write("ranking_snapshot_loaded", count=len(titles))
+            await log.write(
+                "ranking_snapshot_loaded",
+                count=len(titles),
+                age_s=snapshot_age_s,
+                stale=snapshot_stale,
+            )
+    snapshot_load_ms = round((time.monotonic() - t_snap0) * 1000, 1)
+    perf.startup = {
+        "total_ms": round((time.monotonic() - t_boot) * 1000, 1),
+        "assets_load_ms": assets_load_ms,
+        "log_load_ms": log_load_ms,
+        "cache_load_ms": cache_load_ms,
+        "precache_load_ms": precache_load_ms,
+        "snapshot_load_ms": snapshot_load_ms,
+        "snapshot_age_s": snapshot_age_s,
+        "snapshot_titles": len(titles),
+        "snapshot_stale": snapshot_stale,
+    }
+    await log.write("startup_ready", **perf.startup)
     member = APIRouter()
     admin = APIRouter()
 
+    def build_cache_status() -> dict:
+        status = precache.status()
+        failed = on_demand_failed | {
+            movie_id for movie_id in cache.ranking_ids if str(movie_id) in precache.retries
+        }
+        status["failed_ids"] = sorted((failed & cache.ranking_ids) - cache.entries.keys())
+        status["youtube_retry_after"] = resolver.remaining()
+        return status
+
     async def refresh(*, force=False):
-        nonlocal titles, region_counts, expires, recovered
+        nonlocal titles, region_counts, expires, next_refresh_attempt, recovered
         began = time.monotonic()
         async with catalog_lock:
-            if expires - 1800 >= began or (not force and time.monotonic() < expires):
+            if not force and (expires - RANKING_TTL_SECONDS >= began or time.monotonic() < expires):
                 return titles
+            compute_started = time.monotonic()
+            perf.ranking_compute["last_status"] = "running"
             inspected_formats = {}
-            found, counts = await fetch_recent(
-                recent_search,
-                partial(
-                    inspect_recent_video,
-                    proxy=proxy,
-                    formats_cache=inspected_formats,
-                    resolver=resolver,
-                ),
-                ops,
-                files,
-                allow,
-                deny,
+            try:
+                found, counts = await fetch_recent(
+                    recent_search,
+                    partial(
+                        inspect_recent_video,
+                        proxy=proxy,
+                        formats_cache=inspected_formats,
+                        resolver=resolver,
+                    ),
+                    ops,
+                    files,
+                    allow,
+                    deny,
+                )
+            except Exception as exc:
+                elapsed_ms = round((time.monotonic() - compute_started) * 1000, 1)
+                perf.ranking_compute.update(
+                    last_ms=elapsed_ms,
+                    last_status="error",
+                    last_error=type(exc).__name__,
+                    last_at=round(time.time(), 1),
+                    refresh_failures=perf.ranking_compute["refresh_failures"] + 1,
+                )
+                backoff = max(resolver.remaining(), REFRESH_ERROR_BACKOFF_SECONDS)
+                next_refresh_attempt = time.monotonic() + backoff
+                raise
+            elapsed_ms = round((time.monotonic() - compute_started) * 1000, 1)
+            perf.ranking_compute.update(
+                last_ms=elapsed_ms,
+                search_ms=counts.get("search_ms"),
+                match_ms=counts.get("match_ms"),
+                last_status="ok",
+                last_error=None,
+                last_at=round(time.time(), 1),
+                refresh_count=perf.ranking_compute["refresh_count"] + 1,
             )
             await atomic_write(
                 files,
@@ -636,54 +859,131 @@ async def apply(ctx: Context):
             on_demand_failed.intersection_update(found)
             titles, region_counts = found, counts
             recovered = False
-            expires = time.monotonic() + 1800
+            expires = time.monotonic() + RANKING_TTL_SECONDS
+            next_refresh_attempt = 0.0
             if not force and fingerprint != cache.fingerprint:
                 precache.wake.set()
             await log.write(
-                "ranking_fetched", source=RECENT_SOURCE, count=len(titles), counts=region_counts
+                "ranking_fetched",
+                source=RECENT_SOURCE,
+                count=len(titles),
+                counts=region_counts,
+                elapsed_ms=elapsed_ms,
             )
             return titles
 
     async def refresh_for_page():
+        nonlocal refresh_task
         try:
             await refresh()
         except (OpsError, httpx.HTTPError, TrailerError) as exc:
             await log.write("ranking_failed", level="WARNING", error=type(exc).__name__)
             return str(exc) if isinstance(exc, TrailerError) else "无法获取榜单"
+        finally:
+            refresh_task = None
         return None
 
+    @member.get("/assets/{asset_version}/{name}", operation_id=f"plugins.{ID}.assets")
+    async def asset(asset_version: str, name: str, request: Request) -> Response:
+        started = time.monotonic()
+        item = asset_bundle.get(name)
+        if item is None:
+            raise HTTPException(404, "资源不存在")
+        headers = {
+            "Cache-Control": "public, max-age=31536000, immutable",
+            "ETag": item["etag"],
+            "Vary": "Accept-Encoding",
+        }
+        if request.headers.get("if-none-match") == item["etag"]:
+            perf.record_request(
+                "assets", (time.monotonic() - started) * 1000, extra={"last_file": name}
+            )
+            return Response(status_code=304, headers=headers)
+        accept = request.headers.get("accept-encoding", "")
+        if "gzip" in accept.casefold():
+            body = item["gzip"]
+            headers["Content-Encoding"] = "gzip"
+        else:
+            body = item["body"]
+        perf.record_request(
+            "assets",
+            (time.monotonic() - started) * 1000,
+            extra={"last_file": name, "last_bytes": len(body)},
+        )
+        return Response(content=body, media_type=item["media_type"], headers=headers)
+
+    @member.get("/perf", operation_id=f"plugins.{ID}.perf")
+    async def get_perf() -> dict:
+        return perf.snapshot(next_refresh_in_s=max(0.0, expires - time.monotonic()))
+
+    @member.post("/perf/client", operation_id=f"plugins.{ID}.perf-client")
+    async def report_client_perf(report: ClientPerfReport) -> dict:
+        data = report.model_dump(exclude_none=True)
+        entry = {"reported_at": round(time.time(), 1), **data}
+        perf.client_recent.append(entry)
+        await log.write("client_first_screen", **data)
+        return {"ok": True}
+
     @member.get("/ranking", operation_id=f"plugins.{ID}.ranking")
-    async def ranking() -> dict:
+    async def ranking(
+        response: Response,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> dict:
         nonlocal refresh_task
+        started = time.monotonic()
         pending = False
         error = None
-        if time.monotonic() >= expires:
+        now = time.monotonic()
+        snapshot_hit = bool(titles)
+        if titles:
+            # Never block page load when a snapshot or cached ranking is already available.
+            if now >= expires and now >= next_refresh_attempt and refresh_task is None:
+                refresh_task = ctx.task(refresh_for_page(), name="ranking-refresh")
+                pending = True
+        else:
             if refresh_task is None:
                 refresh_task = ctx.task(refresh_for_page(), name="ranking-refresh")
             try:
                 error = await asyncio.wait_for(asyncio.shield(refresh_task), timeout=3)
             except TimeoutError:
                 pending = True
-            else:
-                refresh_task = None
         if error and not titles:
+            perf.record_request("ranking", (time.monotonic() - started) * 1000)
             raise HTTPException(502, error)
-        return {
-            "titles": list(titles.values()),
+        all_rows = list(titles.values())
+        start = max(0, offset)
+        end = start + max(1, limit) if limit is not None else len(all_rows)
+        page_rows = all_rows[start:end]
+        elapsed_ms = (time.monotonic() - started) * 1000
+        perf.record_request(
+            "ranking",
+            elapsed_ms,
+            extra={
+                "snapshot_hits": 1 if snapshot_hit else 0,
+                "live_waits": 0 if snapshot_hit else 1,
+            },
+        )
+        response.headers["Server-Timing"] = f"ranking;dur={elapsed_ms:.1f}"
+        payload = {
+            "titles": page_rows,
+            "total": len(all_rows),
+            "offset": start,
+            "has_more": end < len(all_rows),
             "source": RECENT_SOURCE,
             "discovery": region_counts,
             "stale": recovered or bool(error),
             "pending": pending,
         }
+        if limit is not None:
+            payload["cache_status"] = build_cache_status()
+        return payload
 
     @member.get("/cache/status", operation_id=f"plugins.{ID}.cache-status")
     async def cache_status() -> dict:
-        status = precache.status()
-        failed = on_demand_failed | {
-            movie_id for movie_id in cache.ranking_ids if str(movie_id) in precache.retries
-        }
-        status["failed_ids"] = sorted((failed & cache.ranking_ids) - cache.entries.keys())
-        status["youtube_retry_after"] = resolver.remaining()
+        started = time.monotonic()
+        status = build_cache_status()
+        perf.record_request("cache_status", (time.monotonic() - started) * 1000)
         return status
 
     async def find_key(movie_id, title):
@@ -691,6 +991,7 @@ async def apply(ctx: Context):
 
     @member.post("/prepare/{movie_id}", operation_id=f"plugins.{ID}.prepare")
     async def prepare(movie_id: int) -> dict:
+        started = time.monotonic()
         if movie_id not in titles:
             raise HTTPException(404, "影片不在当前榜单，请返回并刷新")
         try:
@@ -730,12 +1031,16 @@ async def apply(ctx: Context):
             )
             raise HTTPException(502, detail) from exc
         on_demand_failed.discard(movie_id)
+        perf.record_request("prepare", (time.monotonic() - started) * 1000)
         return {"url": f"{API}/video/{movie_id}"}
 
     @member.get("/video/{movie_id}", operation_id=f"plugins.{ID}.video")
     async def video(movie_id: int):
+        started = time.monotonic()
         await cache.watched(movie_id)
-        return files.response(cache.path(movie_id))
+        response = files.response(cache.path(movie_id))
+        perf.record_request("video", (time.monotonic() - started) * 1000)
+        return response
 
     @admin.post("/egress-test", operation_id=f"plugins.{ID}.egress-test")
     async def test_egress() -> dict:
@@ -830,4 +1135,7 @@ async def apply(ctx: Context):
     routes.mount(ctx, admin)
 
     if precache.interval:
-        ctx.task(precache.run(partial(refresh, force=True), find_key), name="precache")
+        precache_refresh = (
+            refresh if settings.precache_interval_minutes >= 10 else partial(refresh, force=True)
+        )
+        ctx.task(precache.run(precache_refresh, find_key), name="precache")

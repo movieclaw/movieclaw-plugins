@@ -526,36 +526,105 @@ function applyCacheStatus(status) {
   updateCacheBadges();
 }
 
+const FIRST_PAGE_SIZE = 12;
+const perfState = {
+  assets_bytes: null,
+  assets_ms: null,
+  ranking_api_ms: null,
+  ranking_source: null,
+  cards10_ms: null,
+  video_prepare_ms: null,
+  video_first_frame_ms: null,
+  first_screen_ms: null,
+  viewport_w: window.innerWidth,
+  viewport_h: window.innerHeight,
+};
+window.__top50Perf = perfState;
+let perfReported = false;
+let perfFallbackTimer = null;
+
+function collectAssetPerf() {
+  const entries = performance.getEntriesByType?.("resource") || [];
+  let bytes = 0;
+  let maxEnd = 0;
+  let minStart = Infinity;
+  for (const entry of entries) {
+    if (!entry.name.includes("/top50-trailers/assets/") && !entry.name.includes("/top50-trailers/web/")) {
+      continue;
+    }
+    bytes += entry.transferSize || entry.encodedBodySize || 0;
+    if (entry.startTime < minStart) minStart = entry.startTime;
+    if (entry.responseEnd > maxEnd) maxEnd = entry.responseEnd;
+  }
+  perfState.assets_bytes = bytes;
+  perfState.assets_ms = Number.isFinite(minStart) ? Math.round((maxEnd - minStart) * 10) / 10 : 0;
+}
+
+function flushClientPerf(force = false) {
+  if (perfReported) return;
+  if (!force && (perfState.cards10_ms === null || perfState.video_first_frame_ms === null)) return;
+  perfReported = true;
+  if (perfFallbackTimer) window.clearTimeout(perfFallbackTimer);
+  collectAssetPerf();
+  const ready = [perfState.cards10_ms, perfState.video_first_frame_ms].filter(v => typeof v === "number");
+  if (ready.length) perfState.first_screen_ms = Math.round(Math.max(...ready) * 10) / 10;
+  fetch(`${pluginAPI}/perf/client`, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(perfState),
+    keepalive: true,
+  }).catch(() => {});
+}
+
+let pollTimer = null;
+let rankingGrid = null;
+let loadMoreSentinel = null;
+let loadMoreObserver = null;
+let totalTitles = 0;
+let hasMoreTitles = false;
+let loadingMore = false;
+
+function renderCacheProgress(status) {
+  const progress = [`已缓存 ${cached.size}/${status.total}`];
+  let delay = 12000;
+  if (youtubePaused) progress.push("YouTube 新下载暂缓");
+  if (status.active > 0) {
+    progress.push(`正在下载 ${status.active} 部 · 处理至第 ${status.position} 部`);
+    delay = 3000;
+  } else if (status.phase === "checking") {
+    progress.push(`正在检查第 ${status.position} 部`);
+    delay = 3000;
+  } else if (status.phase === "quota") {
+    progress.push("缓存配额不足");
+  } else if (status.phase === "waiting") {
+    progress.push("夜间继续");
+  } else if (status.phase === "disabled") {
+    progress.push("后台预缓存已关闭");
+  } else if (status.phase === "error") {
+    progress.push("本轮更新失败");
+  }
+  if (status.unavailable) progress.push(`${status.unavailable} 部暂无预告片`);
+  if (status.skipped) progress.push(`暂缓 ${status.skipped} 部`);
+  const label = progress.join(" · ");
+  if (cacheProgress.textContent !== label) cacheProgress.textContent = label;
+  return delay;
+}
+
+function scheduleCachePoll(delay) {
+  if (pollTimer) window.clearTimeout(pollTimer);
+  pollTimer = window.setTimeout(pollCache, delay);
+}
+
 async function pollCache() {
   let delay = 12000;
   try {
     const status = await request(`${pluginAPI}/cache/status`);
     applyCacheStatus(status);
-    const progress = [`已缓存 ${cached.size}/${status.total}`];
-    if (youtubePaused) progress.push("YouTube 新下载暂缓");
-    if (status.active > 0) {
-      progress.push(`正在下载 ${status.active} 部 · 处理至第 ${status.position} 部`);
-      delay = 3000;
-    } else if (status.phase === "checking") {
-      progress.push(`正在检查第 ${status.position} 部`);
-      delay = 3000;
-    } else if (status.phase === "quota") {
-      progress.push("缓存配额不足");
-    } else if (status.phase === "waiting") {
-      progress.push("夜间继续");
-    } else if (status.phase === "disabled") {
-      progress.push("后台预缓存已关闭");
-    } else if (status.phase === "error") {
-      progress.push("本轮更新失败");
-    }
-    if (status.unavailable) progress.push(`${status.unavailable} 部暂无预告片`);
-    if (status.skipped) progress.push(`暂缓 ${status.skipped} 部`);
-    const label = progress.join(" · ");
-    if (cacheProgress.textContent !== label) cacheProgress.textContent = label;
+    delay = renderCacheProgress(status);
   } catch {
     cacheProgress.textContent = "暂时无法读取缓存进度";
   }
-  window.setTimeout(pollCache, delay);
+  scheduleCachePoll(delay);
 }
 
 function imageURL(url, width) {
@@ -657,23 +726,47 @@ async function play(movie, manual = false) {
   }
 
   try {
-    const {url} = await request(`${pluginAPI}/prepare/${movie.cache_id}`, {
-      method: "POST", signal
-    });
-    if (signal.aborted) return;
-    cached.add(movie.cache_id);
-    updateCacheBadges();
+    const directCacheHit = !manual && cached.has(movie.cache_id);
+    let url;
+    if (directCacheHit) {
+      url = `${pluginAPI}/video/${movie.cache_id}`;
+      if (perfState.video_prepare_ms === null) perfState.video_prepare_ms = 0;
+    } else {
+      const prepareStarted = performance.now();
+      const prepared = await request(`${pluginAPI}/prepare/${movie.cache_id}`, {
+        method: "POST", signal
+      });
+      if (signal.aborted) return;
+      if (perfState.video_prepare_ms === null) {
+        perfState.video_prepare_ms = Math.round((performance.now() - prepareStarted) * 10) / 10;
+      }
+      url = prepared.url;
+      cached.add(movie.cache_id);
+      updateCacheBadges();
+    }
     const video = element("video");
     video.loop = true;
     video.playsInline = true;
     video.muted = muted;
-    video.preload = "metadata";
+    video.preload = "auto";
     if (artwork) video.poster = artwork;
     video.setAttribute("aria-label", `《${movie.title}》预告片`);
     for (const event of ["play", "pause", "volumechange"]) video.addEventListener(event, syncPlayback);
-    video.addEventListener("loadeddata", () => preview.remove(), {once: true});
+    video.addEventListener("loadeddata", () => {
+      preview.remove();
+      if (perfState.video_first_frame_ms === null) {
+        perfState.video_first_frame_ms = Math.round(performance.now() * 10) / 10;
+        flushClientPerf();
+        if (hasMoreTitles) loadMore();
+      }
+    }, {once: true});
     video.addEventListener("error", () => {
       if (!signal.aborted) {
+        if (directCacheHit) {
+          cached.delete(movie.cache_id);
+          play(movie, true);
+          return;
+        }
         cached.delete(movie.cache_id);
         failed.add(movie.cache_id);
         updateCacheBadges();
@@ -744,6 +837,10 @@ function selectMovie(movie, index) {
 function selectFromHash() {
   const id = /^#movie-(\d+)$/.exec(location.hash)?.[1];
   const match = titles.findIndex(movie => movie.cache_id === id);
+  if (id && match === -1 && hasMoreTitles) {
+    loadMore().then(() => selectFromHash());
+    return;
+  }
   if (id && match === -1) feedback("该影片已离开榜单");
   const index = match >= 0 ? match : Math.max(0, titles.findIndex(movie => cached.has(movie.cache_id)));
   if (titles.length) {
@@ -752,25 +849,104 @@ function selectFromHash() {
   }
 }
 
+async function loadMore() {
+  if (!hasMoreTitles || loadingMore || !rankingGrid) return;
+  loadingMore = true;
+  try {
+    const offset = titles.length;
+    const remaining = Math.max(20, totalTitles - offset);
+    const page = await request(`${pluginAPI}/ranking?limit=${remaining}&offset=${offset}`, {
+      headers: {"Accept-Language": "zh-Hans"},
+    });
+    const fragment = document.createDocumentFragment();
+    page.titles.forEach((movie, idx) => {
+      const index = titles.length;
+      titles.push(movie);
+      fragment.append(card(movie, index));
+    });
+    rankingGrid.append(fragment);
+    hasMoreTitles = Boolean(page.has_more);
+    if (!hasMoreTitles && loadMoreSentinel) {
+      loadMoreObserver?.disconnect();
+      loadMoreSentinel.remove();
+      loadMoreSentinel = null;
+    }
+    updateCacheBadges();
+    updateButtons();
+  } catch {
+    // Keep already-rendered cards intact if background page load fails.
+  } finally {
+    loadingMore = false;
+  }
+}
+
 async function load() {
   feedback("");
   view.setAttribute("aria-busy", "true");
   view.replaceChildren(skeleton.cloneNode(true));
+  loadMoreObserver?.disconnect();
+  rankingGrid = null;
+  loadMoreSentinel = null;
   try {
-    const ranking = await request(`${pluginAPI}/ranking`, {headers: {"Accept-Language": "zh-Hans"}});
+    const apiStarted = performance.now();
+    const ranking = await request(`${pluginAPI}/ranking?limit=${FIRST_PAGE_SIZE}&offset=0`, {
+      headers: {"Accept-Language": "zh-Hans"},
+    });
+    if (perfState.ranking_api_ms === null) {
+      perfState.ranking_api_ms = Math.round((performance.now() - apiStarted) * 10) / 10;
+      perfState.ranking_source = ranking.stale ? "stale" : ranking.pending ? "pending" : "snapshot";
+    }
     if (ranking.pending && !ranking.titles.length) {
       feedback("正在整理预告片榜单…");
       window.setTimeout(load, 5000);
       return;
     }
     titles = ranking.titles;
-    await request(`${pluginAPI}/cache/status`).then(applyCacheStatus).catch(() => {});
+    totalTitles = ranking.total ?? titles.length;
+    hasMoreTitles = Boolean(ranking.has_more);
+    if (ranking.cache_status) {
+      applyCacheStatus(ranking.cache_status);
+      scheduleCachePoll(renderCacheProgress(ranking.cache_status));
+    } else {
+      await request(`${pluginAPI}/cache/status`).then(status => {
+        applyCacheStatus(status);
+        scheduleCachePoll(renderCacheProgress(status));
+      }).catch(() => scheduleCachePoll(12000));
+    }
     if (ranking.stale) feedback("正在显示上一次成功生成的榜单");
     const grid = element("div", "", "grid");
-    titles.forEach((movie, index) => grid.append(card(movie, index)));
-    view.replaceChildren(titles.length ? grid : element("p", "近 30 天暂无符合条件的电影预告", "state-panel"));
+    const fragment = document.createDocumentFragment();
+    titles.forEach((movie, index) => fragment.append(card(movie, index)));
+    grid.append(fragment);
+    rankingGrid = grid;
+    if (titles.length) {
+      const nodes = [grid];
+      if (hasMoreTitles) {
+        loadMoreSentinel = element("div");
+        loadMoreSentinel.id = "load-more";
+        loadMoreSentinel.setAttribute("aria-hidden", "true");
+        nodes.push(loadMoreSentinel);
+        loadMoreObserver = new IntersectionObserver(entries => {
+          if (entries.some(entry => entry.isIntersecting)) loadMore();
+        }, {rootMargin: "400px"});
+        loadMoreObserver.observe(loadMoreSentinel);
+      }
+      view.replaceChildren(...nodes);
+    } else {
+      view.replaceChildren(element("p", "近 30 天暂无符合条件的电影预告", "state-panel"));
+    }
     updateCacheBadges();
+    updateButtons();
+    if (perfState.cards10_ms === null && titles.length) {
+      perfState.cards10_ms = Math.round(performance.now() * 10) / 10;
+    }
     selectFromHash();
+    if (!perfFallbackTimer) {
+      perfFallbackTimer = window.setTimeout(() => {
+        flushClientPerf(true);
+        if (hasMoreTitles) loadMore();
+      }, 600);
+    }
   } catch (error) {
     const panel = element("div", "", "state-panel");
     const retry = element("button", "重新加载榜单", "button");
@@ -836,4 +1012,3 @@ clear.addEventListener("click", async () => {
 });
 
 load();
-pollCache();

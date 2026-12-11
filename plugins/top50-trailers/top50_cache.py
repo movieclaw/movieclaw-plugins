@@ -32,9 +32,14 @@ class RingLog:
     async def load(self):
         await self.files.makedirs(self.files.path("plugin", "logs"))
         if await self.files.stat(self.path):
+            total = 0
             with await self.files.open(self.path, "rb") as existing:
-                self.lines.extend(line for line in existing if line.endswith(b"\n"))
-            await atomic_write(self.files, self.path, b"".join(self.lines))
+                for line in existing:
+                    if line.endswith(b"\n"):
+                        total += 1
+                        self.lines.append(line)
+            if total > len(self.lines):
+                await atomic_write(self.files, self.path, b"".join(self.lines))
 
     async def write(self, event, *, level="INFO", **fields):
         severity = LOG_LEVELS[level]
@@ -88,6 +93,7 @@ class TrailerCache:
         await self.files.makedirs(self.root)
         names = await self.files.listdir(self.root)
         found = {}
+        candidate_ids = []
         for name in names:
             if re.fullmatch(r"(?:download|[1-9][0-9]*\.download)\.part", name):
                 await self.files.remove(f"{self.root}/{name}")
@@ -106,8 +112,12 @@ class TrailerCache:
                     )
             stem = name.removesuffix(CACHE_SUFFIX)
             if stem != name and re.fullmatch(r"[1-9][0-9]*", stem):
-                movie_id = int(stem)
-                stat = await self.files.stat(self.path(movie_id))
+                candidate_ids.append(int(stem))
+        if candidate_ids:
+            stats = await asyncio.gather(
+                *(self.files.stat(self.path(movie_id)) for movie_id in candidate_ids)
+            )
+            for movie_id, stat in zip(candidate_ids, stats, strict=True):
                 if stat and not stat["is_dir"]:
                     found[movie_id] = stat
         order = sorted(found, key=lambda movie_id: found[movie_id]["mtime"])
@@ -179,10 +189,13 @@ class TrailerCache:
             total -= await self.evict(movie_id, "quota")
 
     async def watched(self, movie_id):
+        now = time.time()
         async with self.lock:
             if movie_id in self.entries:
-                self.last_watched[movie_id] = time.time()
-                await self.save_order()
+                prev = self.last_watched.get(movie_id, 0.0)
+                self.last_watched[movie_id] = now
+                if now - prev >= 60.0:
+                    await self.save_order()
 
     async def prepare(self, movie_id, find_key, *, background=False):
         if movie_id in self.entries:
