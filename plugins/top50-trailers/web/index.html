@@ -9,24 +9,35 @@
   <script src="app.js" defer></script>
 </head>
 <body>
-  <main>
-    <section id="hero" class="hero" aria-label="当前预告片" hidden>
-      <header class="hero-heading">
-        <div>
-          <h1 id="current-title"></h1>
-          <p id="current-meta" class="meta"></p>
-        </div>
-        <div id="current-action"></div>
-      </header>
-      <p id="current-overview" class="summary"></p>
+  <div id="hero-home">
+    <section id="hero" class="hero" aria-labelledby="current-title" hidden>
       <div id="player" class="player"></div>
+      <div class="hero-controls">
+        <button id="toggle-play" class="button" type="button" disabled>播放</button>
+        <button id="toggle-mute" class="button" type="button" disabled>取消静音</button>
+        <button id="fullscreen" class="button" type="button" hidden>全屏</button>
+        <button id="close-player" class="button" type="button" hidden>退出播放</button>
+      </div>
+      <div class="hero-details">
+        <header class="hero-heading">
+          <div>
+            <h1 id="current-title"></h1>
+            <p id="current-meta" class="meta"></p>
+          </div>
+          <div id="current-action"></div>
+        </header>
+        <p id="current-overview" class="summary"></p>
+      </div>
     </section>
+  </div>
+  <main>
     <header id="heading" class="page-heading">
       <div>
         <h2>近一月电影预告</h2>
         <p id="cache-progress" role="status">正在读取缓存进度…</p>
       </div>
       <div class="page-actions">
+        <button id="test-egress" class="button" type="button" hidden>测试出口</button>
         <button id="clear" class="button" type="button" hidden>清理预告片缓存</button>
       </div>
     </header>
@@ -42,6 +53,7 @@
       </div>
     </section>
   </main>
+  <dialog id="immersive" aria-labelledby="current-title"></dialog>
   <dialog id="subscribe-dialog" aria-labelledby="subscribe-title">
     <form id="subscribe-form">
       <p class="meta">预告片榜单</p>

@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from top50_cache import CacheQuotaError, OutsideRankingError, RingLog, TrailerCache, atomic_write
 from top50_precache import Precache, TrailerUnavailable
 from top50_recent import SOURCE as RECENT_SOURCE
@@ -55,11 +55,15 @@ class Settings(BaseModel):
         title="缓存时段",
         description="夜间为北京时间 00:00 至 06:00。",
     )
-    download_proxy: str = Field(
-        default="",
-        repr=False,
-        title="下载代理",
-        description="预告片下载使用的 HTTP 或 SOCKS5 代理，留空直连。",
+    download_egress: Literal["直连", "自定义代理"] = Field(
+        default="直连",
+        title="YouTube 下载出口",
+        description="默认直连；启用自定义代理后，失败会尝试一次直连。",
+    )
+    download_proxy: SecretStr = Field(
+        default=SecretStr(""),
+        title="自定义 YouTube 代理",
+        description="支持 http、https、socks5、socks5h，填写主机和端口，可带认证。",
     )
     youtube_channel_allowlist: str = Field(
         default="",
@@ -74,7 +78,7 @@ class Settings(BaseModel):
     log_level: Literal["INFO", "WARNING", "ERROR"] = Field(default="INFO", title="日志级别")
     log_max_entries: int = Field(default=500, ge=10, le=5000, title="最多保留日志条数")
 
-    @field_validator("download_proxy")
+    @field_validator("download_proxy", mode="before")
     @classmethod
     def validate_download_proxy(cls, value: str) -> str:
         url = value.strip()
@@ -83,17 +87,18 @@ class Settings(BaseModel):
         try:
             parsed = urlsplit(url)
             valid = (
-                parsed.scheme in {"http", "socks5"}
+                parsed.scheme in {"http", "https", "socks5", "socks5h"}
                 and parsed.hostname
                 and parsed.port
-                and not (parsed.path or parsed.query or parsed.fragment)
+                and parsed.path in ("", "/")
+                and not (parsed.query or parsed.fragment)
                 and not any(char.isspace() for char in url)
             )
         except ValueError:
             valid = False
         if not valid:
-            raise ValueError("请输入 http://host:port 或 socks5://host:port")
-        return url
+            raise ValueError("请输入 http、https、socks5 或 socks5h 的主机与端口")
+        return url.removesuffix("/")
 
 
 class YoutubeAccessError(TrailerError):
@@ -110,28 +115,98 @@ def youtube_access_limited(message):
 
 
 class YoutubeResolver:
-    def __init__(self, proxy):
+    def __init__(self, proxy, log=None):
         self.proxy = proxy
+        self.log = log
         self.resume_at = 0.0
         self.next_request = 0.0
         self.lock = asyncio.Lock()
+        self.reported = set()
 
     def remaining(self):
         return max(0, round(self.resume_at - time.monotonic()))
 
+    @staticmethod
+    def reason(exc):
+        if isinstance(exc, YoutubeAccessError):
+            return "登录验证或 HTTP 429"
+        if isinstance(exc, (TimeoutError, httpx.TimeoutException)):
+            return "请求超时"
+        if isinstance(exc, httpx.HTTPStatusError):
+            return f"HTTP {exc.response.status_code}"
+        if isinstance(exc, httpx.TransportError):
+            return "网络连接失败"
+        return "未取得可用媒体流"
+
+    async def record(self, event, *, operation, route, reason, probe=False):
+        key = event, operation, route, reason
+        if self.log and (probe or key not in self.reported):
+            self.reported.add(key)
+            await self.log.write(event, operation=operation, egress=route, reason=reason)
+
+    async def run(self, operation, action, *, probe=False):
+        # The explicit test bypasses a pre-existing cooldown for one sample only.
+        if self.remaining() and not probe:
+            raise YoutubeAccessError(YOUTUBE_UNAVAILABLE)
+        restricted = False
+        for egress in (self.proxy, "") if self.proxy else ("",):
+            route = "代理" if egress else "直连"
+            why = (
+                "用户配置了自定义代理" if egress else "代理失败后回退" if self.proxy else "默认直连"
+            )
+            async with self.lock:
+                delay = self.next_request - time.monotonic()
+                if delay > 0:
+                    await asyncio.sleep(delay)
+                if self.remaining() and not probe:
+                    raise YoutubeAccessError(YOUTUBE_UNAVAILABLE)
+                self.next_request = time.monotonic() + 0.5
+            await self.record(
+                "youtube_egress_attempt", operation=operation, route=route, reason=why, probe=probe
+            )
+            try:
+                result = await action(egress)
+            except (TrailerError, httpx.HTTPError, TimeoutError) as exc:
+                restricted |= isinstance(exc, YoutubeAccessError)
+                reason = self.reason(exc)
+                await self.record(
+                    "youtube_egress_failed",
+                    operation=operation,
+                    route=route,
+                    reason=reason,
+                    probe=probe,
+                )
+                if egress:
+                    continue
+                pause = YOUTUBE_PAUSE_SECONDS if restricted else 60
+                self.resume_at = time.monotonic() + pause
+                await self.record(
+                    "youtube_egress_paused",
+                    operation=operation,
+                    route=route,
+                    reason=f"所有出口失败，暂停 {pause} 秒",
+                    probe=probe,
+                )
+                if restricted:
+                    raise YoutubeAccessError(YOUTUBE_UNAVAILABLE) from exc
+                raise TrailerError(f"YouTube 取流失败：{reason}，已暂缓重试。") from exc
+            if probe:
+                self.resume_at = 0.0
+            await self.record(
+                "youtube_egress_ready", operation=operation, route=route, reason=why, probe=probe
+            )
+            return result, egress
+        raise AssertionError("download egress list is empty")
+
     async def resolve(self, url, **kwargs):
-        async with self.lock:
-            delay = self.next_request - time.monotonic()
-            if delay > 0:
-                await asyncio.sleep(delay)
-            if self.remaining():
-                raise YoutubeAccessError(YOUTUBE_UNAVAILABLE)
-            self.next_request = time.monotonic() + 0.5
-        try:
-            return await asyncio.to_thread(extract_video, url, self.proxy, **kwargs)
-        except YoutubeAccessError:
-            self.resume_at = time.monotonic() + YOUTUBE_PAUSE_SECONDS
-            raise
+        async def resolve_on(egress):
+            result = await asyncio.to_thread(extract_video, url, egress, **kwargs)
+            if kwargs.get("metadata") and not result.get("formats"):
+                raise TrailerError("YouTube 暂未返回可用的媒体流")
+            return result
+
+        result, _ = await self.run("取流" if not kwargs.get("search") else "搜索", resolve_on)
+        return result
 
 
 def extract_video(url, proxy, *, search=False, metadata=False, search_limit=48):
@@ -261,31 +336,43 @@ async def mux_video(formats, stream, limit, proxy):
         return size
 
 
-async def download_video(url, stream, limit, *, proxy, formats_hint=None, resolver=None):
-    for attempt in range(2):
-        if attempt == 0 and formats_hint:
-            formats = formats_hint
-        elif resolver:
-            formats = await resolver.resolve(url)
-        else:
-            formats = await asyncio.to_thread(extract_video, url, proxy)
-        first = formats[0]
-        try:
-            if (
-                len(formats) == 1
-                and first["ext"] == "mp4"
-                and first["vcodec"].startswith("avc1")
-                and first["acodec"].startswith("mp4a")
-            ):
-                return await stream_video(first, stream, limit, proxy)
-            return await mux_video(formats, stream, limit, proxy)
-        except httpx.HTTPStatusError as exc:
-            if attempt or exc.response.status_code not in (403, 410):
-                raise
+async def download_video(
+    url, stream, limit, *, proxy, formats_hint=None, fallback_hint=None, resolver=None
+):
+    async def transfer(egress):
+        if resolver:
             stream.seek(0)
             stream.truncate()
-        except TimeoutError as exc:
-            raise TrailerError("下载或合并预告片超时，请重试") from exc
+        hint = formats_hint if egress == proxy else fallback_hint
+        for attempt in range(2):
+            formats = (
+                hint
+                if attempt == 0 and hint
+                else await asyncio.to_thread(extract_video, url, egress)
+            )
+            first = formats[0]
+            try:
+                if (
+                    len(formats) == 1
+                    and first["ext"] == "mp4"
+                    and first["vcodec"].startswith("avc1")
+                    and first["acodec"].startswith("mp4a")
+                ):
+                    return await stream_video(first, stream, limit, egress)
+                return await mux_video(formats, stream, limit, egress)
+            except httpx.HTTPStatusError as exc:
+                if attempt or exc.response.status_code not in (403, 410):
+                    raise
+                stream.seek(0)
+                stream.truncate()
+            except TimeoutError as exc:
+                raise TrailerError("下载或合并预告片超时，请重试") from exc
+        raise TrailerError("下载预告片失败")
+
+    if resolver:
+        size, _ = await resolver.run("下载", transfer)
+        return size
+    return await transfer(proxy)
 
 
 async def stream_video(media, stream, limit, proxy):
@@ -384,7 +471,8 @@ async def save_video(movie, stream, limit, *, proxy, log, formats_cache=None, re
                 output,
                 limit,
                 proxy=proxy,
-                formats_hint=(formats_cache or {}).get(key),
+                formats_hint=(formats_cache or {}).get((key, proxy)),
+                fallback_hint=(formats_cache or {}).get((key, "")),
                 resolver=resolver,
             )
         width, height = await probe(path)
@@ -397,13 +485,19 @@ async def save_video(movie, stream, limit, *, proxy, log, formats_cache=None, re
 
 
 async def inspect_recent_video(key, *, proxy, formats_cache, resolver=None):
+    url = f"https://www.youtube.com/watch?v={key}"
+
+    async def resolve_on(egress):
+        info = await asyncio.to_thread(extract_video, url, egress, metadata=True)
+        if not info.get("formats"):
+            raise TrailerError("YouTube 暂未返回可用的媒体流")
+        return info
+
     async with asyncio.timeout(30):
-        url = f"https://www.youtube.com/watch?v={key}"
-        info = (
-            await resolver.resolve(url, metadata=True)
-            if resolver
-            else await asyncio.to_thread(extract_video, url, proxy, metadata=True)
+        info, route = (
+            await resolver.run("取流", resolve_on) if resolver else (await resolve_on(proxy), proxy)
         )
+
     if not info.get("formats"):
         raise TrailerError("YouTube 暂未返回可用的媒体流")
     formats = info.get("requested_formats") or [info]
@@ -414,7 +508,7 @@ async def inspect_recent_video(key, *, proxy, formats_cache, resolver=None):
         and row.get("acodec")
         for row in formats
     ):
-        formats_cache[key] = [
+        formats_cache[(key, route)] = [
             {
                 field: row[field]
                 for field in ("url", "ext", "vcodec", "acodec", "http_headers")
@@ -437,8 +531,13 @@ async def apply(ctx: Context):
     files = ctx.use(PLUGIN_FILES).scoped(ctx)
     ops = await ctx.use(HOST_OPS).client(ctx)
     log = RingLog(files, settings, ctx.logger)
-    proxy = settings.download_proxy
-    resolver = YoutubeResolver(proxy)
+    proxy = (
+        settings.download_proxy.get_secret_value()
+        if settings.download_egress == "自定义代理"
+        else ""
+    )
+    resolver = YoutubeResolver(proxy, log)
+
     on_demand_failed = set()
 
     async def recent_search(url, limit):
@@ -530,12 +629,9 @@ async def apply(ctx: Context):
             fingerprint = cache.fingerprint
             await cache.sync_ranking(found)
             formats_cache.clear()
+            listed_ids = {row["youtube_id"] for row in found.values()}
             formats_cache.update(
-                {
-                    row["youtube_id"]: inspected_formats[row["youtube_id"]]
-                    for row in found.values()
-                    if row["youtube_id"] in inspected_formats
-                }
+                {key: value for key, value in inspected_formats.items() if key[0] in listed_ids}
             )
             on_demand_failed.intersection_update(found)
             titles, region_counts = found, counts
@@ -640,6 +736,70 @@ async def apply(ctx: Context):
     async def video(movie_id: int):
         await cache.watched(movie_id)
         return files.response(cache.path(movie_id))
+
+    @admin.post("/egress-test", operation_id=f"plugins.{ID}.egress-test")
+    async def test_egress() -> dict:
+        started = time.monotonic()
+        existing = next(iter(titles.values()), None)
+
+        async def sample(egress):
+            async with asyncio.timeout(20):
+                if existing:
+                    key = existing["youtube_id"]
+                else:
+                    candidates = await asyncio.to_thread(
+                        extract_video,
+                        "ytsearch1:official movie trailer",
+                        egress,
+                        search=True,
+                        search_limit=1,
+                    )
+                    key = candidates[0].get("id") if candidates else None
+                if not key:
+                    raise TrailerError("未找到测试样片")
+                streams = await asyncio.to_thread(
+                    extract_video,
+                    f"https://www.youtube.com/watch?v={key}",
+                    egress,
+                )
+                async with (
+                    httpx.AsyncClient(
+                        proxy=egress or None, trust_env=False, follow_redirects=True, timeout=8
+                    ) as client,
+                    client.stream(
+                        "GET",
+                        streams[0]["url"],
+                        headers={
+                            **streams[0].get("http_headers", {}),
+                            "Range": "bytes=0-1023",
+                        },
+                    ) as response,
+                ):
+                    response.raise_for_status()
+                    if not response.headers.get("content-type", "").startswith(
+                        (
+                            "video/",
+                            "audio/",
+                            "application/octet-stream",
+                        )
+                    ):
+                        raise TrailerError("测试未取得媒体响应")
+                return key
+
+        try:
+            _, route = await resolver.run("测试出口", sample, probe=True)
+        except TrailerError as exc:
+            return {
+                "ok": False,
+                "message": str(exc),
+                "elapsed_ms": round((time.monotonic() - started) * 1000),
+            }
+        return {
+            "ok": True,
+            "egress": "代理" if route else "直连",
+            "fallback": bool(proxy and not route),
+            "elapsed_ms": round((time.monotonic() - started) * 1000),
+        }
 
     @admin.delete("/cache", operation_id=f"plugins.{ID}.clear-cache")
     async def clear_cache() -> dict:

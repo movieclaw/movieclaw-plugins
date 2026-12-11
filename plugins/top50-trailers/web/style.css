@@ -218,9 +218,57 @@ a { color: inherit; text-decoration: none; }
   text-align: center;
 }
 .hero {
-  max-width: 68rem;
-  margin: 0 auto 1.75rem;
-  overflow-anchor: none;
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  height: 70vh;
+  height: 70dvh;
+  overflow: clip;
+  color: #fff;
+  background: #000;
+}
+#immersive {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  overflow: hidden;
+  background: #000;
+}
+#immersive .hero { height: 100%; }
+.playback-open { overflow: hidden; }
+.hero-controls {
+  position: absolute;
+  inset: 0 0 auto;
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: .5rem;
+  padding: max(var(--gutter), env(safe-area-inset-top)) var(--gutter) 2rem;
+  background: linear-gradient(rgb(0 0 0 / 65%), transparent);
+  pointer-events: none;
+}
+.hero-controls .button, .player .button {
+  background: rgb(0 0 0 / 60%);
+  color: #fff;
+  border-color: rgb(255 255 255 / 38%);
+  pointer-events: auto;
+}
+.hero-controls .button:disabled { opacity: .65; }
+.hero-details {
+  position: absolute;
+  inset: auto 0 0;
+  max-height: 40vh;
+  max-height: 40dvh;
+  overflow: auto;
+  padding: 1.75rem var(--gutter) max(var(--gutter), env(safe-area-inset-bottom));
+  background: linear-gradient(transparent, rgb(0 0 0 / 82%) 43%, rgb(0 0 0 / 94%));
 }
 .hero-heading {
   display: grid;
@@ -228,41 +276,26 @@ a { color: inherit; text-decoration: none; }
   align-items: center;
   gap: .75rem;
 }
-.hero-heading :is(h1, .meta) {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.hero .summary { margin-block: .375rem .75rem; }
+.hero h1 { font-size: clamp(1.375rem, 3vw, 2.75rem); }
+.hero .meta, .hero .summary { color: rgb(255 255 255 / 88%); }
+.hero .summary { margin-block-start: .375rem; max-width: 65ch; }
 .hero .subscribe {
   height: 2.5rem;
-  min-width: 7.5rem;
   padding-inline: 1.25rem;
   gap: .5rem;
   font-size: var(--control-size);
 }
 .hero .subscribe svg { width: 1rem; height: 1rem; }
-.player {
-  position: relative;
-  display: grid;
+.player, .player video, .player-preview, .player-message, .player-art {
+  position: absolute;
+  inset: 0;
   width: 100%;
-  min-width: 0;
-  aspect-ratio: var(--video-ratio, 16 / 9);
-  max-height: 70vh;
-  isolation: isolate;
-  overflow: hidden;
-  border-radius: var(--radius);
-  background: #000;
-  color: #fff;
-  box-shadow: 0 4px 14px rgb(0 0 0 / 18%);
+  height: 100%;
 }
-.player video, .player-preview, .player-message, .player-art { position: absolute; inset: 0; width: 100%; height: 100%; }
-.player video { object-fit: cover; }
-.player-preview { z-index: 1; background: var(--mc-surface-raised, #1c1c1e); pointer-events: none; }
-.player-art { object-fit: cover; }
+.player video, .player-art { object-fit: cover; }
+.player-preview { background: var(--mc-surface-raised, #1c1c1e); }
 .player-preview .player-message { background: rgb(0 0 0 / 48%); }
 .player-message { display: grid; align-content: center; justify-items: center; gap: .75rem; padding: .75rem; text-align: center; }
-.player-message .button { color: #fff; background: rgb(255 255 255 / 12%); }
 @media (hover: hover) {
   .card:hover { border-color: var(--mc-line-strong, var(--line)); background: var(--hover); }
   .button:hover:not(:disabled) { border-color: var(--mc-line-strong, var(--line)); background: var(--hover); }
@@ -285,11 +318,11 @@ a { color: inherit; text-decoration: none; }
   .card .subscribe { padding-inline: .375rem; font-size: 13px; }
   .hero .subscribe { min-width: 6rem; padding-inline: .625rem; font-size: 14px; }
   #notice:not(:empty) { bottom: calc(5rem + env(safe-area-inset-bottom, 0px)); }
-  .player {
-    width: calc(100% + 2 * var(--gutter));
-    margin-inline: calc(-1 * var(--gutter));
-    border-radius: 0;
+  .hero {
+    height: max(56.25vw, 65vh);
+    height: max(56.25vw, 65dvh);
   }
+  .hero-controls .button { padding-inline: .625rem; font-size: 13px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .card, .button, .btn-accent.media-cta { transition: none; }

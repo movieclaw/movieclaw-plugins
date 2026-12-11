@@ -5,12 +5,19 @@ const subscriptionsAPI = "/api/v1/subscriptions";
 const view = document.querySelector("#view");
 const notice = document.querySelector("#notice");
 const hero = document.querySelector("#hero");
+const heroHome = document.querySelector("#hero-home");
+const immersive = document.querySelector("#immersive");
+const closePlayer = document.querySelector("#close-player");
+const fullscreen = document.querySelector("#fullscreen");
+const togglePlay = document.querySelector("#toggle-play");
+const toggleMute = document.querySelector("#toggle-mute");
 const player = document.querySelector("#player");
 const currentTitle = document.querySelector("#current-title");
 const currentMeta = document.querySelector("#current-meta");
 const currentOverview = document.querySelector("#current-overview");
 const currentAction = document.querySelector("#current-action");
 const clear = document.querySelector("#clear");
+const testEgress = document.querySelector("#test-egress");
 const cacheProgress = document.querySelector("#cache-progress");
 const skeleton = view.firstElementChild.cloneNode(true);
 const subscribed = new Map();
@@ -24,6 +31,102 @@ let youtubePaused = false;
 let titles = [];
 let current = null;
 let preparation;
+let homeSelection;
+let returnTarget;
+let heroVisible = false;
+let userPaused = false;
+let muted = true;
+
+function syncPlayback() {
+  const video = player.querySelector("video");
+  togglePlay.disabled = toggleMute.disabled = !video;
+  togglePlay.textContent = video && !video.paused ? "暂停" : "播放";
+  toggleMute.textContent = muted ? "取消静音" : "静音";
+}
+
+function updatePlayback() {
+  const visible = !document.hidden && (immersive.open || heroVisible);
+  const video = player.querySelector("video");
+  if (video) {
+    if (visible && !userPaused) {
+      video.play().catch(() => {});
+    } else {
+      video.pause();
+    }
+  } else if (visible && current && !preparation) {
+    play(current);
+  }
+}
+
+new IntersectionObserver(([entry]) => {
+  heroVisible = entry.isIntersecting;
+  updatePlayback();
+}, {threshold: 0.12}).observe(heroHome);
+document.addEventListener("visibilitychange", updatePlayback);
+
+togglePlay.addEventListener("click", () => {
+  userPaused = !player.querySelector("video").paused;
+  updatePlayback();
+});
+toggleMute.addEventListener("click", () => {
+  muted = !muted;
+  player.querySelector("video").muted = muted;
+  updatePlayback();
+  syncPlayback();
+});
+
+function openPlayer(movie, index, trigger) {
+  const frame = window.frameElement;
+  returnTarget = {trigger, x: window.scrollX, y: window.scrollY, frame,
+    frameStyle: frame?.getAttribute("style")};
+  // MovieClaw embeds plugin apps in a same-origin iframe beside its navigation.
+  if (frame) {
+    Object.assign(frame.style, {
+      position: "fixed", inset: "0", width: "100vw", height: "100dvh", zIndex: "2147483647"
+    });
+  }
+  // Preserve the document height and scroll position while moving the only player.
+  heroHome.style.minHeight = `${heroHome.offsetHeight}px`;
+  immersive.append(hero);
+  closePlayer.hidden = false;
+  fullscreen.hidden = !document.fullscreenEnabled;
+  immersive.showModal();
+  document.documentElement.classList.add("playback-open");
+  selectMovie(movie, index);
+  updatePlayback();
+  closePlayer.focus({preventScroll: true});
+}
+
+closePlayer.addEventListener("click", () => immersive.close());
+fullscreen.addEventListener("click", async () => {
+  try {
+    if (document.fullscreenElement === immersive) await document.exitFullscreen();
+    else await immersive.requestFullscreen();
+  } catch {
+    fullscreen.hidden = true;
+  }
+});
+document.addEventListener("fullscreenchange", () => {
+  fullscreen.textContent = document.fullscreenElement === immersive ? "退出全屏" : "全屏";
+});
+immersive.addEventListener("close", () => {
+  if (document.fullscreenElement === immersive) document.exitFullscreen().catch(() => {});
+  heroHome.append(hero);
+  heroHome.style.minHeight = "";
+  closePlayer.hidden = fullscreen.hidden = true;
+  document.documentElement.classList.remove("playback-open");
+  const {trigger, x, y, frame, frameStyle} = returnTarget;
+  if (frame) {
+    if (frameStyle === null) frame.removeAttribute("style");
+    else frame.setAttribute("style", frameStyle);
+  }
+  window.scrollTo(x, y);
+  trigger.focus({preventScroll: true});
+  const bounds = hero.getBoundingClientRect();
+  heroVisible = bounds.bottom > 0 && bounds.top < window.innerHeight;
+  selectMovie(...homeSelection);
+  updatePlayback();
+});
 let noticeTimer;
 
 function element(tag, text, className) {
@@ -279,7 +382,7 @@ function card(movie, index) {
   article.dataset.movieId = movie.cache_id;
   const select = event => {
     event.preventDefault();
-    selectMovie(movie, index);
+    openPlayer(movie, index, event.currentTarget);
   };
   const link = element("a", "", "poster");
   link.href = `#movie-${movie.cache_id}`;
@@ -326,9 +429,7 @@ async function play(movie, manual = false) {
   preparation = controller;
   const {signal} = controller;
   const previous = player.querySelector("video");
-  const muted = previous?.muted ?? true;
   previous?.pause();
-  player.style.removeProperty("--video-ratio");
 
   const preview = element("div", "", "player-preview");
   const artwork = movie.backdrop_url ? imageURL(movie.backdrop_url, 960) : "";
@@ -343,6 +444,7 @@ async function play(movie, manual = false) {
   status.setAttribute("role", "status");
   preview.append(status);
   player.replaceChildren(preview);
+  syncPlayback();
   if ((!manual || youtubePaused) && unavailable(movie.cache_id)) {
     status.textContent = youtubePaused ? "YouTube 暂时限制新下载" : "预告片暂不可播";
     if (!youtubePaused) {
@@ -362,17 +464,13 @@ async function play(movie, manual = false) {
     cached.add(movie.cache_id);
     updateCacheBadges();
     const video = element("video");
-    video.controls = true;
+    video.loop = true;
     video.playsInline = true;
     video.muted = muted;
-    video.preload = "auto";
+    video.preload = "metadata";
     if (artwork) video.poster = artwork;
     video.setAttribute("aria-label", `《${movie.title}》预告片`);
-    video.addEventListener("loadedmetadata", () => {
-      if (!signal.aborted && video.videoWidth && video.videoHeight) {
-        player.style.setProperty("--video-ratio", `${video.videoWidth} / ${video.videoHeight}`);
-      }
-    }, {once: true});
+    for (const event of ["play", "pause"]) video.addEventListener(event, syncPlayback);
     video.addEventListener("loadeddata", () => preview.remove(), {once: true});
     video.addEventListener("error", () => {
       if (!signal.aborted) {
@@ -384,15 +482,8 @@ async function play(movie, manual = false) {
     }, {once: true});
     player.prepend(video);
     video.src = url;
-    video.play().catch(async error => {
-      if (signal.aborted || error.name !== "NotAllowedError") return;
-      video.muted = true;
-      try {
-        await video.play();
-      } catch {
-        preview.remove();
-      }
-    });
+    syncPlayback();
+    updatePlayback();
   } catch (error) {
     if (!signal.aborted) {
       failed.add(movie.cache_id);
@@ -409,6 +500,7 @@ function playbackError(movie, message) {
   retry.addEventListener("click", () => play(movie, true));
   body.append(element("p", message), retry);
   player.replaceChildren(body);
+  syncPlayback();
 }
 
 function selectMovie(movie, index) {
@@ -426,7 +518,19 @@ function selectMovie(movie, index) {
     card.querySelector(".poster").setAttribute("aria-current", String(selected));
   }
   updateButtons();
-  play(movie);
+  preparation?.abort();
+  preparation = null;
+  const video = player.querySelector("video");
+  if (video) {
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+  }
+  player.replaceChildren();
+  userPaused = false;
+  muted = true;
+  syncPlayback();
+  updatePlayback();
 }
 
 function selectFromHash() {
@@ -434,7 +538,10 @@ function selectFromHash() {
   const match = titles.findIndex(movie => movie.cache_id === id);
   if (id && match === -1) feedback("该影片已离开榜单");
   const index = match >= 0 ? match : Math.max(0, titles.findIndex(movie => cached.has(movie.cache_id)));
-  if (titles.length) selectMovie(titles[index], index);
+  if (titles.length) {
+    homeSelection = [titles[index], index];
+    if (!immersive.open) selectMovie(...homeSelection);
+  }
 }
 
 async function load() {
@@ -487,8 +594,25 @@ document.addEventListener("visibilitychange", () => {
 
 const settingsAPI = "/api/v1/app/plugins/top50-trailers/settings";
 request(settingsAPI).then(settings => {
-  clear.hidden = !settings.editable;
+  clear.hidden = testEgress.hidden = !settings.editable;
 }).catch(() => {});
+
+testEgress.addEventListener("click", async () => {
+  testEgress.disabled = true;
+  feedback("正在测试一条预告片的下载出口…");
+  try {
+    const result = await request(`${pluginAPI}/egress-test`, {method: "POST"});
+    const elapsed = `${(result.elapsed_ms / 1000).toFixed(2)} 秒`;
+    const message = result.ok
+      ? `${result.fallback ? "代理失败，已回退" : ""}${result.egress}取流成功 · ${elapsed}`
+      : `${result.message} · ${elapsed}`;
+    feedback(message, !result.ok);
+  } catch (error) {
+    feedback(error.message, true);
+  } finally {
+    testEgress.disabled = false;
+  }
+});
 
 clear.addEventListener("click", async () => {
   if (!window.confirm("清理所有已缓存的预告片？下次观看时会重新下载。")) return;
