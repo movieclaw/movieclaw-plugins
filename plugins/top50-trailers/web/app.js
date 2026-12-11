@@ -7,7 +7,6 @@ const posterDock = document.querySelector("#poster-dock");
 const railPrev = document.querySelector("#rail-prev");
 const railNext = document.querySelector("#rail-next");
 const heroStage = document.querySelector(".hero-stage");
-const heroDetails = document.querySelector(".hero-details");
 const notice = document.querySelector("#notice");
 const hero = document.querySelector("#hero");
 const heroHome = document.querySelector("#hero-home");
@@ -32,9 +31,8 @@ const currentYear = new Intl.DateTimeFormat("en", {
   timeZone: "Asia/Shanghai", year: "numeric",
 }).format(new Date());
 const MUTE_STORAGE_KEY = "top50-trailers.muted";
-const IDLE_GRACE_MS = 400;
-const IDLE_FADE_OUT_MS = 2600;
-const IDLE_FADE_IN_MS = 340;
+const IDLE_HIDE_MS = 2400;
+const DOCK_FADE_CLEANUP_MS = 700;
 const mobileMedia = window.matchMedia("(max-width: 768px), (pointer: coarse)");
 const reducedMotionMedia = window.matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -76,11 +74,8 @@ let preferredMuted = readMutePref();
 let autoplayMutedFallback = false;
 let muted = preferredMuted;
 let dockHidden = false;
-let dockFadeProgress = 0;
-let dockFadeTarget = 0;
-let dockFadeRaf = null;
-let dockFadeLastTs = 0;
-let idleGraceTimer = null;
+let idleHideTimer = null;
+let dockFadingTimer = null;
 let dockInteracting = false;
 let dockHovering = false;
 let dockScrollTimer = null;
@@ -93,72 +88,41 @@ function isVideoPlaying() {
   return Boolean(video && !video.paused && !video.ended);
 }
 
-function smoothstep(t) {
-  return t * t * (3 - 2 * t);
+function clearDockFadingHint() {
+  if (dockFadingTimer) {
+    window.clearTimeout(dockFadingTimer);
+    dockFadingTimer = null;
+  }
+  posterDock.classList.remove("dock-fading");
+  document.body.classList.remove("dock-fading");
 }
 
-function applyDockFade(progress) {
-  const clamped = Math.min(1, Math.max(0, progress));
-  const eased = smoothstep(clamped);
-  const opacity = 1 - eased;
-  dockHidden = clamped >= 0.999;
-  posterDock.dataset.fadeProgress = clamped.toFixed(4);
-  const syncDetails = !isMobileLayout() && !immersive.open;
-  if (reducedMotionMedia.matches) {
-    const val = dockHidden ? "0" : "1";
-    posterDock.style.opacity = val;
-    posterDock.style.transform = "none";
-    posterDock.style.pointerEvents = dockHidden ? "none" : "auto";
-    posterDock.classList.toggle("dock-hidden", dockHidden);
-    document.body.classList.toggle("dock-is-hidden", dockHidden);
-    if (syncDetails) {
-      heroDetails.style.opacity = val;
-      heroDetails.style.transform = "none";
-      heroDetails.style.pointerEvents = dockHidden ? "none" : "auto";
-    } else {
-      heroDetails.style.opacity = "";
-      heroDetails.style.transform = "";
-      heroDetails.style.pointerEvents = "";
-    }
-    return;
-  }
-  const opStr = opacity.toFixed(4);
-  const translateY = 14 * eased;
-  const scale = 1 - 0.015 * eased;
-  const pointer = opacity < 0.05 ? "none" : "auto";
-  posterDock.style.opacity = opStr;
-  posterDock.style.transform = `translate3d(0, ${translateY.toFixed(2)}px, 0) scale(${scale.toFixed(4)})`;
-  posterDock.style.pointerEvents = pointer;
-  posterDock.classList.toggle("dock-hidden", dockHidden);
-  document.body.classList.toggle("dock-is-hidden", dockHidden);
-  if (syncDetails) {
-    heroDetails.style.opacity = opStr;
-    heroDetails.style.transform = `translate3d(0, ${translateY.toFixed(2)}px, 0)`;
-    heroDetails.style.pointerEvents = pointer;
-  } else {
-    heroDetails.style.opacity = "";
-    heroDetails.style.transform = "";
-    heroDetails.style.pointerEvents = "";
-  }
+function setDockHidden(hidden) {
+  if (dockHidden === hidden) return;
+  dockHidden = hidden;
+  if (dockFadingTimer) window.clearTimeout(dockFadingTimer);
+  posterDock.classList.add("dock-fading");
+  document.body.classList.add("dock-fading");
+  posterDock.classList.toggle("dock-hidden", hidden);
+  document.body.classList.toggle("dock-is-hidden", hidden);
+  dockFadingTimer = window.setTimeout(clearDockFadingHint, DOCK_FADE_CLEANUP_MS);
 }
+
+posterDock.addEventListener("transitionend", event => {
+  if (event.target === posterDock && event.propertyName === "opacity") {
+    clearDockFadingHint();
+  }
+});
 
 window.__top50Fade = () => ({
-  progress: Number(dockFadeProgress.toFixed(4)),
-  opacity: Number(parseFloat(posterDock.style.opacity || "1").toFixed(4)),
+  opacity: Number(parseFloat(getComputedStyle(posterDock).opacity || "1").toFixed(4)),
   hidden: dockHidden,
 });
 
-function stopDockFadeLoop() {
-  if (dockFadeRaf !== null) {
-    window.cancelAnimationFrame(dockFadeRaf);
-    dockFadeRaf = null;
-  }
-}
-
 function cancelIdleHide() {
-  if (idleGraceTimer) {
-    window.clearTimeout(idleGraceTimer);
-    idleGraceTimer = null;
+  if (idleHideTimer) {
+    window.clearTimeout(idleHideTimer);
+    idleHideTimer = null;
   }
 }
 
@@ -167,68 +131,27 @@ function canAutoHideDock() {
     && !dockHovering && isVideoPlaying();
 }
 
-function tickDockFade(now) {
-  const dt = Math.min(64, Math.max(0, now - dockFadeLastTs));
-  dockFadeLastTs = now;
-  if (dockFadeTarget === 1 && !canAutoHideDock()) {
-    dockFadeTarget = 0;
-  }
-  if (dockFadeTarget === 1) {
-    dockFadeProgress = Math.min(1, dockFadeProgress + dt / IDLE_FADE_OUT_MS);
-  } else {
-    dockFadeProgress = Math.max(0, dockFadeProgress - dt / IDLE_FADE_IN_MS);
-  }
-  applyDockFade(dockFadeProgress);
-  if (Math.abs(dockFadeProgress - dockFadeTarget) > 0.0005) {
-    dockFadeRaf = window.requestAnimationFrame(tickDockFade);
-  } else {
-    dockFadeProgress = dockFadeTarget;
-    applyDockFade(dockFadeProgress);
-    dockFadeRaf = null;
-    if (dockFadeProgress === 0 && canAutoHideDock() && !idleGraceTimer) {
-      scheduleIdleHide();
-    }
-  }
-}
-
-function startDockFadeLoop() {
-  if (dockFadeRaf !== null) return;
-  dockFadeLastTs = performance.now();
-  dockFadeRaf = window.requestAnimationFrame(tickDockFade);
-}
-
 function scheduleIdleHide() {
   cancelIdleHide();
-  if (!canAutoHideDock()) return;
-  if (dockFadeProgress >= 1) return;
-  idleGraceTimer = window.setTimeout(() => {
-    idleGraceTimer = null;
-    if (canAutoHideDock()) {
-      dockFadeTarget = 1;
-      startDockFadeLoop();
-    }
-  }, IDLE_GRACE_MS);
+  if (!canAutoHideDock() || dockHidden) return;
+  idleHideTimer = window.setTimeout(() => {
+    idleHideTimer = null;
+    if (canAutoHideDock()) setDockHidden(true);
+  }, IDLE_HIDE_MS);
 }
 
 function wakeDock() {
   if (immersive.open) return;
-  if (dockHidden || dockFadeProgress > 0.6) dockJustWokeUntil = performance.now() + 350;
+  if (dockHidden) dockJustWokeUntil = performance.now() + 350;
   cancelIdleHide();
-  dockFadeTarget = 0;
-  if (dockFadeProgress > 0) {
-    startDockFadeLoop();
-  } else {
-    scheduleIdleHide();
-  }
+  setDockHidden(false);
+  scheduleIdleHide();
 }
 
 function markDockScrolling() {
   dockInteracting = true;
   cancelIdleHide();
-  if (!immersive.open) {
-    dockFadeTarget = 0;
-    if (dockFadeProgress > 0) startDockFadeLoop();
-  }
+  if (!immersive.open) setDockHidden(false);
   if (dockScrollTimer) window.clearTimeout(dockScrollTimer);
   dockScrollTimer = window.setTimeout(() => {
     dockScrollTimer = null;
@@ -271,7 +194,6 @@ function syncDockMetrics() {
   } else {
     view.dataset.cols = "2";
   }
-  applyDockFade(dockFadeProgress);
   syncRailNav();
 }
 
@@ -309,17 +231,13 @@ function syncPlayback() {
   }
   toggleMute.setAttribute("aria-pressed", String(muted));
   syncLayoutControls();
-  // Never wake a hidden dock on video events; only arm grace timer when playback starts.
+  // Never wake a hidden dock on video events; only arm idle timer when playback starts.
   if (playing) {
-    if (!dockHidden && dockFadeTarget === 0 && !idleGraceTimer && canAutoHideDock()) {
+    if (!dockHidden && !idleHideTimer && canAutoHideDock()) {
       scheduleIdleHide();
     }
   } else {
     cancelIdleHide();
-    if (dockFadeTarget === 1) {
-      dockFadeTarget = 0;
-      startDockFadeLoop();
-    }
   }
 }
 
@@ -400,8 +318,7 @@ posterDock.addEventListener("mouseenter", () => {
   if (isMobileLayout()) return;
   dockHovering = true;
   cancelIdleHide();
-  dockFadeTarget = 0;
-  if (dockFadeProgress > 0) startDockFadeLoop();
+  setDockHidden(false);
 });
 posterDock.addEventListener("mouseleave", () => {
   if (isMobileLayout()) return;
@@ -619,12 +536,8 @@ function lockLandscapeInFullscreen() {
 function openPlayer(movie, index, trigger) {
   if (immersive.open) return;
   cancelIdleHide();
-  stopDockFadeLoop();
-  dockFadeTarget = 0;
-  dockFadeProgress = 0;
-  heroDetails.style.opacity = "";
-  heroDetails.style.transform = "";
-  heroDetails.style.pointerEvents = "";
+  setDockHidden(false);
+  clearDockFadingHint();
   const mobile = isMobileLayout();
   const frame = window.frameElement;
   const scrollLeft = view.scrollLeft;

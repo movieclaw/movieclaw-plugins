@@ -1,5 +1,9 @@
 # 更新日志
 
+## 0.1.25
+
+彻底消除闲置淡隐时的亚像素与合成抖动：移除 `requestAnimationFrame` 逐帧插值、全部 `translate3d`/`scale` 位移缩放及 50 张卡片的 `backdrop-filter: blur(12px)`，改为纯 CSS `opacity` 过渡（淡出 `600ms cubic-bezier(0.25, 0.1, 0.25, 1)`，回升 `280ms`，仅在过渡期动态挂载 `will-change: opacity` 并在 `transitionend` 后自动撤除），`.hero-details` 同步零位移淡隐，全程几何位移严格为 `0px`，同时完整保留与宿主一致的海报卡片悬停与聚焦效果。
+
 ## 0.1.24
 
 将桌面闲置淡隐改为单条 `requestAnimationFrame` 连续 `smoothstep` 插值曲线（取消两阶段 `0.68` 平台期与 CSS `transition`，400ms 宽限后 2.6s 平滑淡出至 0、交互后 340ms 丝滑回升，`.hero-details` 与 `#poster-dock` 同进度同步淡出零重叠，`prefers-reduced-motion` 下保持直接显隐）；对齐海报卡片悬停与键盘 `focus-visible` 视觉规范至 MovieClaw 宿主 `PosterCard`（`16px` 圆角、`-6px` 上浮、`300ms ease-out` 阴影与 `white/25` 描边、`500ms` 海报 `1.06×` 缩放及底部暗渐变简介浮层）。

@@ -44,12 +44,15 @@ body {
   width: 100%;
   pointer-events: auto;
   opacity: 1;
-  transform: translate3d(0, 0, 0) scale(1);
-  transform-origin: center bottom;
-  will-change: opacity, transform;
+  transition: opacity 280ms cubic-bezier(0.25, 0.1, 0.25, 1);
+}
+.poster-dock.dock-fading {
+  will-change: opacity;
 }
 .poster-dock.dock-hidden {
+  opacity: 0;
   pointer-events: none;
+  transition: opacity 600ms cubic-bezier(0.25, 0.1, 0.25, 1);
 }
 .poster-sheet {
   position: relative;
@@ -212,9 +215,7 @@ a { color: inherit; text-decoration: none; }
   scroll-snap-align: start;
   border: 0;
   border-radius: 1rem;
-  background: color-mix(in srgb, var(--mc-surface-raised, #14161c) 86%, transparent);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: color-mix(in srgb, var(--mc-surface-raised, #14161c) 94%, transparent);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.08);
 }
 #load-more {
@@ -469,7 +470,16 @@ a { color: inherit; text-decoration: none; }
     color-mix(in srgb, var(--sheet-bg) 36%, transparent) 55%,
     color-mix(in srgb, var(--sheet-bg) 52%, transparent) 100%
   );
-  will-change: opacity, transform;
+  opacity: 1;
+  transition: opacity 280ms cubic-bezier(0.25, 0.1, 0.25, 1);
+}
+body.dock-fading .hero-details {
+  will-change: opacity;
+}
+body.dock-is-hidden .hero-details {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 600ms cubic-bezier(0.25, 0.1, 0.25, 1);
 }
 .hero-heading {
   display: grid;
@@ -716,6 +726,13 @@ a { color: inherit; text-decoration: none; }
     border-top: 0;
     border-radius: 0 0 var(--radius) var(--radius);
     background: color-mix(in srgb, var(--mc-surface-raised, #14161c) 94%, transparent);
+    opacity: 1;
+    pointer-events: auto;
+    transition: none;
+  }
+  body.dock-is-hidden .hero-details {
+    opacity: 1;
+    pointer-events: auto;
     transition: none;
   }
   .hero h1 {
@@ -742,6 +759,7 @@ a { color: inherit; text-decoration: none; }
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .poster-dock, .poster-dock.dock-hidden, .hero-details, body.dock-is-hidden .hero-details,
   .card, .poster img, .poster-hover-overlay, .button, .btn-accent.media-cta { transition: none; }
   .card:hover, .card:hover .poster img { transform: none; }
 }
