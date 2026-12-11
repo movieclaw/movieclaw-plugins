@@ -3,12 +3,15 @@
 const pluginAPI = "/api/v1/plugins/top50-trailers";
 const subscriptionsAPI = "/api/v1/subscriptions";
 const view = document.querySelector("#view");
-const posterScroll = document.querySelector("#poster-scroll");
+const posterDock = document.querySelector("#poster-dock");
+const railPrev = document.querySelector("#rail-prev");
+const railNext = document.querySelector("#rail-next");
 const heroStage = document.querySelector(".hero-stage");
 const notice = document.querySelector("#notice");
 const hero = document.querySelector("#hero");
 const heroHome = document.querySelector("#hero-home");
 const immersive = document.querySelector("#immersive");
+const subscribeDialog = document.querySelector("#subscribe-dialog");
 const closePlayer = document.querySelector("#close-player");
 const expandPlayer = document.querySelector("#expand-player");
 const fullscreen = document.querySelector("#fullscreen");
@@ -29,7 +32,9 @@ const currentYear = new Intl.DateTimeFormat("en", {
   timeZone: "Asia/Shanghai", year: "numeric",
 }).format(new Date());
 const MUTE_STORAGE_KEY = "top50-trailers.muted";
+const IDLE_HIDE_MS = 3000;
 const mobileMedia = window.matchMedia("(max-width: 768px), (pointer: coarse)");
+const reducedMotionMedia = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 function isMobileLayout() {
   return mobileMedia.matches;
@@ -68,6 +73,108 @@ let userPaused = false;
 let preferredMuted = readMutePref();
 let autoplayMutedFallback = false;
 let muted = preferredMuted;
+let dockHidden = false;
+let idleTimer = null;
+let dockInteracting = false;
+let dockScrollTimer = null;
+
+function isVideoPlaying() {
+  const video = player.querySelector("video");
+  return Boolean(video && !video.paused && !video.ended);
+}
+
+function setDockHidden(hidden) {
+  dockHidden = hidden;
+  posterDock.classList.toggle("dock-hidden", hidden);
+  document.body.classList.toggle("dock-is-hidden", hidden);
+}
+
+function cancelIdleHide() {
+  if (idleTimer) {
+    window.clearTimeout(idleTimer);
+    idleTimer = null;
+  }
+}
+
+function scheduleIdleHide() {
+  cancelIdleHide();
+  if (immersive.open || subscribeDialog.open || dockInteracting || !isVideoPlaying()) return;
+  idleTimer = window.setTimeout(() => {
+    idleTimer = null;
+    if (!immersive.open && !subscribeDialog.open && !dockInteracting && isVideoPlaying()) {
+      setDockHidden(true);
+    }
+  }, IDLE_HIDE_MS);
+}
+
+function wakeDock() {
+  if (immersive.open) return;
+  if (dockHidden) setDockHidden(false);
+  scheduleIdleHide();
+}
+
+function markDockScrolling() {
+  dockInteracting = true;
+  cancelIdleHide();
+  if (dockHidden && !immersive.open) setDockHidden(false);
+  if (dockScrollTimer) window.clearTimeout(dockScrollTimer);
+  dockScrollTimer = window.setTimeout(() => {
+    dockScrollTimer = null;
+    dockInteracting = false;
+    scheduleIdleHide();
+  }, 350);
+}
+
+function endDockInteraction() {
+  dockInteracting = false;
+  scheduleIdleHide();
+}
+
+function syncRailNav() {
+  if (isMobileLayout()) {
+    railPrev.disabled = railNext.disabled = true;
+    return;
+  }
+  const maxScroll = Math.max(0, view.scrollWidth - view.clientWidth);
+  railPrev.disabled = view.scrollLeft <= 2;
+  railNext.disabled = view.scrollLeft >= maxScroll - 2;
+}
+
+function syncDockMetrics() {
+  if (!isMobileLayout()) {
+    const width = view.clientWidth;
+    if (width > 0) {
+      const gap = 14;
+      const minCard = 160;
+      const cols = Math.max(2, Math.floor((width + gap) / (minCard + gap)));
+      const cardW = (width - gap * (cols - 1)) / cols;
+      document.documentElement.style.setProperty("--rail-gap", `${gap}px`);
+      document.documentElement.style.setProperty("--rail-card-w", `${cardW}px`);
+      view.dataset.cols = String(cols);
+    }
+    const dockH = posterDock.offsetHeight;
+    if (dockH > 0) {
+      document.documentElement.style.setProperty("--dock-h", `${dockH}px`);
+    }
+  } else {
+    view.dataset.cols = "2";
+  }
+  syncRailNav();
+}
+
+function stepRail(direction) {
+  if (isMobileLayout()) return;
+  wakeDock();
+  markDockScrolling();
+  const cols = Number(view.dataset.cols || 6);
+  const gap = 14;
+  const cardW = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--rail-card-w")) || 164;
+  const pageStep = cols * (cardW + gap);
+  view.scrollBy({
+    left: direction * pageStep,
+    behavior: reducedMotionMedia.matches ? "auto" : "smooth",
+  });
+}
 
 function syncLayoutControls() {
   expandPlayer.hidden = isMobileLayout() || immersive.open;
@@ -75,6 +182,7 @@ function syncLayoutControls() {
     immersive.close();
     restorePlayer();
   }
+  syncDockMetrics();
 }
 
 function syncPlayback() {
@@ -92,6 +200,14 @@ function syncPlayback() {
   }
   toggleMute.setAttribute("aria-pressed", String(muted));
   syncLayoutControls();
+  // Never wake a hidden dock on video events; only arm timer when playback starts.
+  if (playing) {
+    if (!dockHidden && !idleTimer && !dockInteracting && !immersive.open && !subscribeDialog.open) {
+      scheduleIdleHide();
+    }
+  } else {
+    cancelIdleHide();
+  }
 }
 
 function attemptPlay(video) {
@@ -132,56 +248,99 @@ function updatePlayback() {
 }
 
 let lastViewportWidth = window.innerWidth;
-let lastViewportHeight = window.visualViewport?.height ?? window.innerHeight;
 
-function syncHeroWindow(force = false) {
+function handleViewportChange(force = false) {
   const width = window.innerWidth;
-  const height = window.visualViewport?.height ?? window.innerHeight;
-  // Ignore minor vertical address-bar shifts on mobile so the floating poster layer never jumps.
-  const widthChanged = Math.abs(width - lastViewportWidth) >= 2;
-  const majorHeightChanged = !isMobileLayout() && Math.abs(height - lastViewportHeight) >= 2;
-  if (!force && !widthChanged && !majorHeightChanged) return;
+  if (!force && isMobileLayout() && Math.abs(width - lastViewportWidth) < 2) return;
   lastViewportWidth = width;
-  lastViewportHeight = height;
-  if (!isMobileLayout() && height > 0) {
-    document.documentElement.style.setProperty("--hero-window", `${Math.round(height * 0.7)}px`);
-  } else {
-    document.documentElement.style.removeProperty("--hero-window");
+  syncDockMetrics();
+}
+
+syncDockMetrics();
+if (typeof ResizeObserver === "function") {
+  const dockObserver = new ResizeObserver(() => syncDockMetrics());
+  dockObserver.observe(posterDock);
+  dockObserver.observe(view);
+}
+window.addEventListener("resize", () => handleViewportChange());
+window.addEventListener("orientationchange", () => window.setTimeout(() => handleViewportChange(true), 120));
+window.visualViewport?.addEventListener("resize", () => handleViewportChange());
+
+railPrev.addEventListener("click", () => stepRail(-1));
+railNext.addEventListener("click", () => stepRail(1));
+view.addEventListener("scroll", () => {
+  markDockScrolling();
+  syncRailNav();
+}, {passive: true});
+posterDock.addEventListener("scroll", () => {
+  markDockScrolling();
+}, {passive: true});
+
+for (const evt of ["mousemove", "pointerdown", "touchstart", "keydown"]) {
+  document.addEventListener(evt, wakeDock, {capture: true, passive: true});
+}
+for (const container of [posterDock, view]) {
+  container.addEventListener("pointerdown", () => {
+    dockInteracting = true;
+    cancelIdleHide();
+  }, {passive: true});
+  container.addEventListener("touchstart", () => {
+    dockInteracting = true;
+    cancelIdleHide();
+  }, {passive: true});
+}
+for (const evt of ["pointerup", "pointercancel", "touchend", "touchcancel"]) {
+  document.addEventListener(evt, () => {
+    if (dockInteracting && !dockScrollTimer) endDockInteraction();
+  }, {capture: true, passive: true});
+}
+
+// Desktop: translate vertical wheel anywhere into horizontal rail scrolling & wake dock.
+document.addEventListener("wheel", event => {
+  if (immersive.open || subscribeDialog.open) return;
+  wakeDock();
+  if (isMobileLayout()) return;
+  if (Math.abs(event.deltaY) >= Math.abs(event.deltaX) && event.deltaY !== 0) {
+    markDockScrolling();
+    view.scrollLeft += event.deltaY;
+    syncRailNav();
+    event.preventDefault();
   }
-}
-
-syncHeroWindow(true);
-window.addEventListener("resize", () => syncHeroWindow());
-window.addEventListener("orientationchange", () => window.setTimeout(() => syncHeroWindow(true), 120));
-window.visualViewport?.addEventListener("resize", () => syncHeroWindow());
-
-function syncHeroChromeOpacity() {
-  const opacity = Math.max(0, 1 - posterScroll.scrollTop / 160);
-  document.documentElement.style.setProperty("--hero-chrome-opacity", opacity.toFixed(3));
-}
-posterScroll.addEventListener("scroll", syncHeroChromeOpacity, {passive: true});
-syncHeroChromeOpacity();
-
-// Forward wheel and touch gestures over the transparent Hero window to the poster scroll layer.
-heroHome.addEventListener("wheel", event => {
-  if (immersive.open) return;
-  posterScroll.scrollTop += event.deltaY;
-  event.preventDefault();
 }, {passive: false});
+
+// Mobile: allow dragging vertically from the fixed top Hero area to scroll the poster dock.
 let heroTouchY = null;
 heroHome.addEventListener("touchstart", event => {
-  if (immersive.open || event.touches.length !== 1) return;
+  if (immersive.open || !isMobileLayout() || event.touches.length !== 1) return;
   if (event.target.closest("button, a, input, select")) return;
+  wakeDock();
+  dockInteracting = true;
+  cancelIdleHide();
   heroTouchY = event.touches[0].clientY;
 }, {passive: true});
 heroHome.addEventListener("touchmove", event => {
-  if (heroTouchY === null || event.touches.length !== 1) return;
+  if (heroTouchY === null || !isMobileLayout() || event.touches.length !== 1) return;
   const y = event.touches[0].clientY;
-  posterScroll.scrollTop += heroTouchY - y;
+  const dy = heroTouchY - y;
   heroTouchY = y;
+  if (Math.abs(dy) > 0) {
+    markDockScrolling();
+    posterDock.scrollTop += dy;
+    event.preventDefault();
+  }
+}, {passive: false});
+heroHome.addEventListener("touchend", () => {
+  if (heroTouchY !== null) {
+    heroTouchY = null;
+    endDockInteraction();
+  }
 }, {passive: true});
-heroHome.addEventListener("touchend", () => { heroTouchY = null; }, {passive: true});
-heroHome.addEventListener("touchcancel", () => { heroTouchY = null; }, {passive: true});
+heroHome.addEventListener("touchcancel", () => {
+  if (heroTouchY !== null) {
+    heroTouchY = null;
+    endDockInteraction();
+  }
+}, {passive: true});
 
 new IntersectionObserver(([entry]) => {
   heroVisible = entry.isIntersecting;
@@ -189,7 +348,7 @@ new IntersectionObserver(([entry]) => {
 }, {threshold: 0.12}).observe(heroStage);
 document.addEventListener("visibilitychange", updatePlayback);
 mobileMedia.addEventListener("change", () => {
-  syncHeroWindow(true);
+  handleViewportChange(true);
   syncLayoutControls();
 });
 syncLayoutControls();
@@ -300,11 +459,13 @@ function exitHostFullscreen(restores) {
 
 function openPlayer(movie, index, trigger) {
   if (isMobileLayout() || immersive.open) return;
+  cancelIdleHide();
   const frame = window.frameElement;
-  const scrollTop = posterScroll.scrollTop;
+  const scrollLeft = view.scrollLeft;
+  const scrollTop = posterDock.scrollTop;
   // MovieClaw embeds plugin apps in a same-origin iframe beside its navigation.
   const restores = enterHostFullscreen(frame);
-  returnTarget = {trigger, scrollTop, restores};
+  returnTarget = {trigger, scrollLeft, scrollTop, restores};
   immersive.append(hero);
   expandPlayer.hidden = true;
   closePlayer.hidden = false;
@@ -319,7 +480,7 @@ function openPlayer(movie, index, trigger) {
 
 function restorePlayer() {
   if (!returnTarget) return;
-  const {trigger, scrollTop, restores} = returnTarget;
+  const {trigger, scrollLeft, scrollTop, restores} = returnTarget;
   returnTarget = null;
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   heroHome.append(hero);
@@ -328,14 +489,19 @@ function restorePlayer() {
   document.documentElement.classList.remove("playback-open");
   exitHostFullscreen(restores);
   void document.documentElement.offsetHeight;
-  syncHeroWindow(true);
-  posterScroll.scrollTop = scrollTop ?? 0;
-  syncHeroChromeOpacity();
+  syncDockMetrics();
+  view.scrollLeft = scrollLeft ?? 0;
+  posterDock.scrollTop = scrollTop ?? 0;
+  syncRailNav();
   trigger?.focus?.({preventScroll: true});
   window.requestAnimationFrame(() => {
-    if (Math.abs(posterScroll.scrollTop - (scrollTop ?? 0)) > 1) {
-      posterScroll.scrollTop = scrollTop ?? 0;
+    if (Math.abs(view.scrollLeft - (scrollLeft ?? 0)) > 1) {
+      view.scrollLeft = scrollLeft ?? 0;
     }
+    if (Math.abs(posterDock.scrollTop - (scrollTop ?? 0)) > 1) {
+      posterDock.scrollTop = scrollTop ?? 0;
+    }
+    syncRailNav();
     if (!immersive.open) trigger?.focus?.({preventScroll: true});
   });
   const bounds = heroStage.getBoundingClientRect();
@@ -343,6 +509,7 @@ function restorePlayer() {
   userPaused = false;
   if (homeSelection) selectMovie(...homeSelection);
   updatePlayback();
+  wakeDock();
 }
 
 closePlayer.addEventListener("click", () => {
@@ -436,7 +603,7 @@ function subscribeButton(movie) {
   return link;
 }
 
-const dialog = document.querySelector("#subscribe-dialog");
+const dialog = subscribeDialog;
 const form = document.querySelector("#subscribe-form");
 const library = document.querySelector("#subscription-library");
 const quality = document.querySelector("#subscription-quality");
@@ -463,6 +630,7 @@ async function openSubscription(movie) {
   library.replaceChildren();
   quality.value = "";
   subscriptionStatus.textContent = "正在读取订阅选项…";
+  cancelIdleHide();
   dialog.showModal();
   try {
     const [preview, session] = await Promise.all([
@@ -504,7 +672,12 @@ closeSubscription.addEventListener("click", () => dialog.close());
 dialog.addEventListener("cancel", event => {
   if (submitting) event.preventDefault();
 });
-dialog.addEventListener("close", () => { if (!dialog.open) subscriptionTarget = null; });
+dialog.addEventListener("close", () => {
+  if (!dialog.open) {
+    subscriptionTarget = null;
+    scheduleIdleHide();
+  }
+});
 form.addEventListener("submit", async event => {
   event.preventDefault();
   if (!subscriptionTarget || submitting || confirmSubscription.hidden) return;
@@ -922,7 +1095,11 @@ async function loadMore() {
       titles.push(movie);
       fragment.append(card(movie, index));
     });
-    rankingGrid.append(fragment);
+    if (loadMoreSentinel && loadMoreSentinel.parentElement === rankingGrid) {
+      rankingGrid.insertBefore(fragment, loadMoreSentinel);
+    } else {
+      rankingGrid.append(fragment);
+    }
     hasMoreTitles = Boolean(page.has_more);
     if (!hasMoreTitles && loadMoreSentinel) {
       loadMoreObserver?.disconnect();
@@ -931,6 +1108,7 @@ async function loadMore() {
     }
     updateCacheBadges();
     updateButtons();
+    syncDockMetrics();
   } catch {
     // Keep already-rendered cards intact if background page load fails.
   } finally {
@@ -978,23 +1156,24 @@ async function load() {
     grid.append(fragment);
     rankingGrid = grid;
     if (titles.length) {
-      const nodes = [grid];
       if (hasMoreTitles) {
         loadMoreSentinel = element("div");
         loadMoreSentinel.id = "load-more";
         loadMoreSentinel.setAttribute("aria-hidden", "true");
-        nodes.push(loadMoreSentinel);
+        grid.append(loadMoreSentinel);
+        const mobile = isMobileLayout();
         loadMoreObserver = new IntersectionObserver(entries => {
           if (entries.some(entry => entry.isIntersecting)) loadMore();
-        }, {root: posterScroll, rootMargin: "400px"});
+        }, {root: mobile ? posterDock : view, rootMargin: mobile ? "400px" : "0px 400px 0px 0px"});
         loadMoreObserver.observe(loadMoreSentinel);
       }
-      view.replaceChildren(...nodes);
+      view.replaceChildren(grid);
     } else {
       view.replaceChildren(element("p", "近 30 天暂无符合条件的电影预告", "state-panel"));
     }
     updateCacheBadges();
     updateButtons();
+    syncDockMetrics();
     if (perfState.cards10_ms === null && titles.length) {
       perfState.cards10_ms = Math.round(performance.now() * 10) / 10;
     }

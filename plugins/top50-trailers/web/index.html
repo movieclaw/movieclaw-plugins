@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Top50 预告片</title>
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="/api/v1/plugins/top50-trailers/assets/0.1.21/style.css">
-  <script src="/api/v1/plugins/top50-trailers/assets/0.1.21/app.js" defer></script>
+  <link rel="stylesheet" href="/api/v1/plugins/top50-trailers/assets/0.1.22/style.css">
+  <script src="/api/v1/plugins/top50-trailers/assets/0.1.22/app.js" defer></script>
 </head>
 <body>
   <div id="hero-home">
@@ -33,21 +33,22 @@
       </div>
     </section>
   </div>
-  <main id="poster-scroll">
-    <div class="hero-spacer" aria-hidden="true"></div>
+  <main id="poster-dock" class="poster-dock">
     <div class="poster-sheet">
       <div class="content-inner">
         <header id="heading" class="page-heading">
-          <div>
+          <div class="heading-title">
             <h2>近一月电影预告</h2>
             <p id="cache-progress" role="status">正在读取缓存进度…</p>
           </div>
           <div class="page-actions">
+            <button id="rail-prev" class="button rail-nav" type="button" aria-label="上一页海报" disabled>‹</button>
+            <button id="rail-next" class="button rail-nav" type="button" aria-label="下一页海报" disabled>›</button>
             <button id="test-egress" class="button" type="button" hidden>测试出口</button>
             <button id="clear" class="button" type="button" hidden>清理预告片缓存</button>
           </div>
         </header>
-        <section id="view" aria-label="近一月电影预告" aria-busy="true">
+        <section id="view" class="rail-viewport" aria-label="近一月电影预告" aria-busy="true">
           <div class="grid" aria-hidden="true">
             <div class="skeleton-card"></div>
             <div class="skeleton-card"></div>
