@@ -1,0 +1,9 @@
+{
+  "author": "Migflyway",
+  "author_url": "https://github.com/Migflyway",
+  "license": "MIT",
+  "origin": "official",
+  "summary": "媒体库顶部嵌入预切片段沉浸式播放器与单行海报轨，支持原地切播、全屏观看与收藏。",
+  "category": "library",
+  "icon": "icon.svg"
+}
