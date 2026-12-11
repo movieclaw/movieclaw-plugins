@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Top50 预告片 · 插件维护设置</title>
+  <link rel="stylesheet" href="/api/v1/plugins/top50-trailers/assets/0.1.23/style.css">
+  <script src="/api/v1/plugins/top50-trailers/assets/0.1.23/settings.js" defer></script>
+</head>
+<body class="settings-page">
+  <div class="settings-shell">
+    <header class="settings-header">
+      <div>
+        <p class="meta">Top50 预告片 · 插件设置</p>
+        <h1>维护与诊断操作</h1>
+        <p class="meta">宿主插件设置表单用于修改配置参数；出口测试与缓存清理统一收敛在此维护页，不占用播放界面。</p>
+      </div>
+      <div class="page-actions">
+        <a class="button" href="/settings/plugins/top50-trailers" target="_top">宿主插件设置</a>
+        <a class="button" href="/apps/top50-trailers" target="_top">返回预告片榜单</a>
+      </div>
+    </header>
+
+    <p id="settings-guard" class="state-panel" hidden>仅管理员可操作出口测试与缓存清理。</p>
+
+    <section id="settings-actions" class="settings-cards" hidden>
+      <article class="settings-card">
+        <div>
+          <h2>YouTube 下载出口测试</h2>
+          <p id="egress-summary" class="meta">正在读取当前出口配置…</p>
+          <p id="egress-result" class="settings-status" role="status"></p>
+        </div>
+        <button id="test-egress" class="button" type="button">测试出口</button>
+      </article>
+
+      <article class="settings-card">
+        <div>
+          <h2>预告片缓存管理</h2>
+          <p id="cache-summary" class="meta">正在读取缓存占用…</p>
+          <p id="cache-result" class="settings-status" role="status"></p>
+        </div>
+        <button id="clear" class="button button-danger" type="button">清理预告片缓存</button>
+      </article>
+    </section>
+  </div>
+</body>
+</html>

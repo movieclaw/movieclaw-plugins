@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Top50 预告片</title>
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="/api/v1/plugins/top50-trailers/assets/0.1.22/style.css">
-  <script src="/api/v1/plugins/top50-trailers/assets/0.1.22/app.js" defer></script>
+  <link rel="stylesheet" href="/api/v1/plugins/top50-trailers/assets/0.1.23/style.css">
+  <script src="/api/v1/plugins/top50-trailers/assets/0.1.23/app.js" defer></script>
 </head>
 <body>
   <div id="hero-home">
@@ -17,10 +17,17 @@
       <div class="hero-controls">
         <button id="toggle-play" class="button" type="button" disabled>播放</button>
         <button id="toggle-mute" class="button" type="button" disabled>静音</button>
-        <button id="expand-player" class="button" type="button">全屏观看</button>
+        <button id="expand-player" class="button" type="button" aria-label="全屏播放">
+          <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+          <span>全屏观看</span>
+        </button>
         <button id="fullscreen" class="button" type="button" hidden>全屏</button>
-        <button id="close-player" class="button" type="button" hidden>退出播放</button>
+        <button id="close-player" class="button" type="button" aria-label="退出全屏" hidden>
+          <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>
+          <span>退出播放</span>
+        </button>
       </div>
+      <p id="fs-hint" class="fs-hint" role="status" hidden></p>
       <div class="hero-details">
         <header class="hero-heading">
           <div>
@@ -44,8 +51,6 @@
           <div class="page-actions">
             <button id="rail-prev" class="button rail-nav" type="button" aria-label="上一页海报" disabled>‹</button>
             <button id="rail-next" class="button rail-nav" type="button" aria-label="下一页海报" disabled>›</button>
-            <button id="test-egress" class="button" type="button" hidden>测试出口</button>
-            <button id="clear" class="button" type="button" hidden>清理预告片缓存</button>
           </div>
         </header>
         <section id="view" class="rail-viewport" aria-label="近一月电影预告" aria-busy="true">

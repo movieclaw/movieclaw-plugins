@@ -15,6 +15,7 @@ const subscribeDialog = document.querySelector("#subscribe-dialog");
 const closePlayer = document.querySelector("#close-player");
 const expandPlayer = document.querySelector("#expand-player");
 const fullscreen = document.querySelector("#fullscreen");
+const fsHint = document.querySelector("#fs-hint");
 const togglePlay = document.querySelector("#toggle-play");
 const toggleMute = document.querySelector("#toggle-mute");
 const player = document.querySelector("#player");
@@ -22,8 +23,6 @@ const currentTitle = document.querySelector("#current-title");
 const currentMeta = document.querySelector("#current-meta");
 const currentOverview = document.querySelector("#current-overview");
 const currentAction = document.querySelector("#current-action");
-const clear = document.querySelector("#clear");
-const testEgress = document.querySelector("#test-egress");
 const cacheProgress = document.querySelector("#cache-progress");
 const skeleton = view.firstElementChild.cloneNode(true);
 const subscribed = new Map();
@@ -32,6 +31,7 @@ const currentYear = new Intl.DateTimeFormat("en", {
   timeZone: "Asia/Shanghai", year: "numeric",
 }).format(new Date());
 const MUTE_STORAGE_KEY = "top50-trailers.muted";
+const IDLE_SOFTEN_MS = 2000;
 const IDLE_HIDE_MS = 3000;
 const mobileMedia = window.matchMedia("(max-width: 768px), (pointer: coarse)");
 const reducedMotionMedia = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -74,49 +74,71 @@ let preferredMuted = readMutePref();
 let autoplayMutedFallback = false;
 let muted = preferredMuted;
 let dockHidden = false;
+let dockSoftening = false;
+let softenTimer = null;
 let idleTimer = null;
 let dockInteracting = false;
+let dockHovering = false;
 let dockScrollTimer = null;
+let dockJustWokeUntil = 0;
+let fsHintTimer = null;
+let mobileNativeFullscreen = false;
 
 function isVideoPlaying() {
   const video = player.querySelector("video");
   return Boolean(video && !video.paused && !video.ended);
 }
 
-function setDockHidden(hidden) {
-  dockHidden = hidden;
-  posterDock.classList.toggle("dock-hidden", hidden);
-  document.body.classList.toggle("dock-is-hidden", hidden);
+function setDockPhase(phase) {
+  dockSoftening = phase === "softening";
+  dockHidden = phase === "hidden";
+  posterDock.classList.toggle("dock-softening", dockSoftening);
+  posterDock.classList.toggle("dock-hidden", dockHidden);
+  document.body.classList.toggle("dock-is-hidden", dockHidden);
 }
 
 function cancelIdleHide() {
+  if (softenTimer) {
+    window.clearTimeout(softenTimer);
+    softenTimer = null;
+  }
   if (idleTimer) {
     window.clearTimeout(idleTimer);
     idleTimer = null;
   }
 }
 
+function canAutoHideDock() {
+  return !immersive.open && !subscribeDialog.open && !dockInteracting
+    && !dockHovering && isVideoPlaying();
+}
+
 function scheduleIdleHide() {
   cancelIdleHide();
-  if (immersive.open || subscribeDialog.open || dockInteracting || !isVideoPlaying()) return;
+  if (!canAutoHideDock()) return;
+  if (!reducedMotionMedia.matches && IDLE_SOFTEN_MS > 0 && IDLE_SOFTEN_MS < IDLE_HIDE_MS) {
+    softenTimer = window.setTimeout(() => {
+      softenTimer = null;
+      if (canAutoHideDock() && !dockHidden) setDockPhase("softening");
+    }, IDLE_SOFTEN_MS);
+  }
   idleTimer = window.setTimeout(() => {
     idleTimer = null;
-    if (!immersive.open && !subscribeDialog.open && !dockInteracting && isVideoPlaying()) {
-      setDockHidden(true);
-    }
+    if (canAutoHideDock()) setDockPhase("hidden");
   }, IDLE_HIDE_MS);
 }
 
 function wakeDock() {
   if (immersive.open) return;
-  if (dockHidden) setDockHidden(false);
+  if (dockHidden) dockJustWokeUntil = performance.now() + 350;
+  if (dockHidden || dockSoftening) setDockPhase("visible");
   scheduleIdleHide();
 }
 
 function markDockScrolling() {
   dockInteracting = true;
   cancelIdleHide();
-  if (dockHidden && !immersive.open) setDockHidden(false);
+  if ((dockHidden || dockSoftening) && !immersive.open) setDockPhase("visible");
   if (dockScrollTimer) window.clearTimeout(dockScrollTimer);
   dockScrollTimer = window.setTimeout(() => {
     dockScrollTimer = null;
@@ -177,11 +199,7 @@ function stepRail(direction) {
 }
 
 function syncLayoutControls() {
-  expandPlayer.hidden = isMobileLayout() || immersive.open;
-  if (isMobileLayout() && immersive.open) {
-    immersive.close();
-    restorePlayer();
-  }
+  expandPlayer.hidden = immersive.open;
   syncDockMetrics();
 }
 
@@ -202,7 +220,7 @@ function syncPlayback() {
   syncLayoutControls();
   // Never wake a hidden dock on video events; only arm timer when playback starts.
   if (playing) {
-    if (!dockHidden && !idleTimer && !dockInteracting && !immersive.open && !subscribeDialog.open) {
+    if (!dockHidden && !idleTimer && canAutoHideDock()) {
       scheduleIdleHide();
     }
   } else {
@@ -276,9 +294,28 @@ posterDock.addEventListener("scroll", () => {
   markDockScrolling();
 }, {passive: true});
 
-for (const evt of ["mousemove", "pointerdown", "touchstart", "keydown"]) {
+document.addEventListener("mousemove", event => {
+  if (immersive.open) return;
+  if (!isMobileLayout() && event.clientY >= window.innerHeight * 0.65) {
+    // Early wake when approaching the bottom poster area to avoid half-faded flicker.
+    if (dockHidden || dockSoftening) setDockPhase("visible");
+  }
+  wakeDock();
+}, {capture: true, passive: true});
+for (const evt of ["pointerdown", "touchstart", "keydown"]) {
   document.addEventListener(evt, wakeDock, {capture: true, passive: true});
 }
+posterDock.addEventListener("mouseenter", () => {
+  if (isMobileLayout()) return;
+  dockHovering = true;
+  cancelIdleHide();
+  if (dockHidden || dockSoftening) setDockPhase("visible");
+});
+posterDock.addEventListener("mouseleave", () => {
+  if (isMobileLayout()) return;
+  dockHovering = false;
+  scheduleIdleHide();
+});
 for (const container of [posterDock, view]) {
   container.addEventListener("pointerdown", () => {
     dockInteracting = true;
@@ -395,7 +432,7 @@ toggleMute.addEventListener("click", () => {
   syncPlayback();
 });
 expandPlayer.addEventListener("click", () => {
-  if (isMobileLayout() || !current || immersive.open) return;
+  if (!current || immersive.open) return;
   const index = titles.indexOf(current);
   openPlayer(current, index >= 0 ? index : 0, expandPlayer);
 });
@@ -457,37 +494,106 @@ function exitHostFullscreen(restores) {
   }
 }
 
+function showFsHint(message) {
+  if (fsHintTimer) window.clearTimeout(fsHintTimer);
+  fsHint.textContent = message;
+  fsHint.hidden = !message;
+  if (message) {
+    fsHintTimer = window.setTimeout(() => {
+      fsHint.hidden = true;
+      fsHintTimer = null;
+    }, 3500);
+  }
+}
+
+function unlockOrientation() {
+  try {
+    window.screen?.orientation?.unlock?.();
+  } catch {
+    // Ignore browsers without screen orientation lock support.
+  }
+}
+
+function lockLandscapeInFullscreen() {
+  if (!immersive.open) return;
+  try {
+    const attempt = window.screen?.orientation?.lock?.("landscape");
+    if (attempt && typeof attempt.catch === "function") attempt.catch(() => {});
+  } catch {
+    // Ignore unsupported orientation locks (e.g. iOS Safari / desktop).
+  }
+}
+
 function openPlayer(movie, index, trigger) {
-  if (isMobileLayout() || immersive.open) return;
+  if (immersive.open) return;
   cancelIdleHide();
+  const mobile = isMobileLayout();
   const frame = window.frameElement;
   const scrollLeft = view.scrollLeft;
   const scrollTop = posterDock.scrollTop;
   // MovieClaw embeds plugin apps in a same-origin iframe beside its navigation.
   const restores = enterHostFullscreen(frame);
-  returnTarget = {trigger, scrollLeft, scrollTop, restores};
+  let pushedHistory = false;
+  try {
+    if (!window.history.state?.top50Fullscreen) {
+      window.history.pushState({top50Fullscreen: true}, "");
+      pushedHistory = true;
+    }
+  } catch {
+    // Ignore restricted history APIs.
+  }
+  mobileNativeFullscreen = false;
+  returnTarget = {trigger, scrollLeft, scrollTop, restores, pushedHistory, mobile};
   immersive.append(hero);
   expandPlayer.hidden = true;
   closePlayer.hidden = false;
-  fullscreen.hidden = !document.fullscreenEnabled;
+  fullscreen.hidden = mobile || !document.fullscreenEnabled;
   immersive.showModal();
   document.documentElement.classList.add("playback-open");
   selectMovie(movie, index);
   userPaused = false;
   updatePlayback();
+  if (mobile) {
+    const requestFs = immersive.requestFullscreen || document.documentElement.requestFullscreen;
+    if (typeof requestFs === "function" && document.fullscreenEnabled) {
+      Promise.resolve(requestFs.call(immersive)).then(() => {
+        if (!immersive.open) return;
+        mobileNativeFullscreen = true;
+        lockLandscapeInFullscreen();
+      }).catch(() => {
+        if (!immersive.open) return;
+        showFsHint("已进入全屏模式 · 横持设备或上滑可收起地址栏");
+        lockLandscapeInFullscreen();
+      });
+    } else {
+      // iOS Safari fallback: pseudo-fullscreen fixed viewport + address-bar hint.
+      showFsHint("已进入全屏模式 · 横持设备或上滑可收起地址栏");
+      lockLandscapeInFullscreen();
+    }
+  }
   closePlayer.focus({preventScroll: true});
 }
 
-function restorePlayer() {
+function restorePlayer(fromPopstate = false) {
   if (!returnTarget) return;
-  const {trigger, scrollLeft, scrollTop, restores} = returnTarget;
+  const {trigger, scrollLeft, scrollTop, restores, pushedHistory} = returnTarget;
   returnTarget = null;
+  mobileNativeFullscreen = false;
+  showFsHint("");
+  unlockOrientation();
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   heroHome.append(hero);
   closePlayer.hidden = fullscreen.hidden = true;
-  expandPlayer.hidden = isMobileLayout();
+  expandPlayer.hidden = false;
   document.documentElement.classList.remove("playback-open");
   exitHostFullscreen(restores);
+  if (pushedHistory && !fromPopstate && window.history.state?.top50Fullscreen) {
+    try {
+      window.history.back();
+    } catch {
+      // Ignore history navigation errors.
+    }
+  }
   void document.documentElement.offsetHeight;
   syncDockMetrics();
   view.scrollLeft = scrollLeft ?? 0;
@@ -518,16 +624,38 @@ closePlayer.addEventListener("click", () => {
 });
 fullscreen.addEventListener("click", async () => {
   try {
-    if (document.fullscreenElement) await document.exitFullscreen();
-    else await document.documentElement.requestFullscreen();
+    if (document.fullscreenElement) {
+      unlockOrientation();
+      await document.exitFullscreen();
+    } else {
+      await document.documentElement.requestFullscreen();
+      lockLandscapeInFullscreen();
+    }
   } catch {
     fullscreen.hidden = true;
   }
 });
 document.addEventListener("fullscreenchange", () => {
-  fullscreen.textContent = document.fullscreenElement ? "退出全屏" : "全屏";
+  const active = Boolean(document.fullscreenElement);
+  fullscreen.textContent = active ? "退出全屏" : "全屏";
+  if (active && !immersive.open) {
+    // Guard against unexpected browser/host fullscreen outside explicit fullscreen mode.
+    unlockOrientation();
+    document.exitFullscreen().catch(() => {});
+  } else if (!active && immersive.open && mobileNativeFullscreen) {
+    mobileNativeFullscreen = false;
+    immersive.close();
+    restorePlayer();
+  }
+});
+window.addEventListener("popstate", () => {
+  if (immersive.open) {
+    immersive.close();
+    restorePlayer(true);
+  }
 });
 window.addEventListener("pagehide", () => {
+  unlockOrientation();
   if (returnTarget?.restores) {
     exitHostFullscreen(returnTarget.restores);
     returnTarget.restores = null;
@@ -862,6 +990,7 @@ function imageURL(url, width) {
 }
 
 function selectInPlace(movie, index) {
+  if (performance.now() < dockJustWokeUntil) return;
   homeSelection = [movie, index];
   heroVisible = true;
   if (current === movie) {
@@ -973,10 +1102,21 @@ async function play(movie, manual = false) {
     const video = element("video");
     video.loop = true;
     video.playsInline = true;
+    video.setAttribute("playsinline", "");
+    video.setAttribute("webkit-playsinline", "");
+    video.setAttribute("x5-playsinline", "true");
+    video.disableRemotePlayback = true;
+    video.controls = false;
     video.muted = muted;
     video.preload = "auto";
     if (artwork) video.poster = artwork;
     video.setAttribute("aria-label", `《${movie.title}》预告片`);
+    video.addEventListener("webkitbeginfullscreen", () => {
+      // Prevent iOS Safari from hijacking inline playback into native landscape fullscreen.
+      if (!immersive.open && typeof video.webkitExitFullscreen === "function") {
+        video.webkitExitFullscreen();
+      }
+    });
     for (const event of ["play", "pause", "volumechange"]) video.addEventListener(event, syncPlayback);
     video.addEventListener("loadeddata", () => {
       preview.remove();
@@ -1211,41 +1351,6 @@ async function refreshSubscriptions() {
 window.addEventListener("pageshow", refreshSubscriptions);
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) refreshSubscriptions();
-});
-
-const settingsAPI = "/api/v1/app/plugins/top50-trailers/settings";
-request(settingsAPI).then(settings => {
-  clear.hidden = testEgress.hidden = !settings.editable;
-}).catch(() => {});
-
-testEgress.addEventListener("click", async () => {
-  testEgress.disabled = true;
-  feedback("正在测试一条预告片的下载出口…");
-  try {
-    const result = await request(`${pluginAPI}/egress-test`, {method: "POST"});
-    const elapsed = `${(result.elapsed_ms / 1000).toFixed(2)} 秒`;
-    const message = result.ok
-      ? `${result.fallback ? "代理失败，已回退" : ""}${result.egress}取流成功 · ${elapsed}`
-      : `${result.message} · ${elapsed}`;
-    feedback(message, !result.ok);
-  } catch (error) {
-    feedback(error.message, true);
-  } finally {
-    testEgress.disabled = false;
-  }
-});
-
-clear.addEventListener("click", async () => {
-  if (!window.confirm("清理所有已缓存的预告片？下次观看时会重新下载。")) return;
-  clear.disabled = true;
-  try {
-    const {count} = await request(`${pluginAPI}/cache`, {method: "DELETE"});
-    feedback(`已清理 ${count} 条预告片缓存`);
-  } catch (error) {
-    feedback(`清理失败 · ${error.message}`, true);
-  } finally {
-    clear.disabled = false;
-  }
 });
 
 load();

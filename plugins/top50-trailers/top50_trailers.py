@@ -44,7 +44,13 @@ FRAGMENT_CONCURRENCY = 4
 class Settings(BaseModel):
     model_config = ConfigDict(hide_input_in_errors=True)
 
-    cache_max_mb: int = Field(default=4096, ge=16, le=32768, title="预告片缓存上限（MB）")
+    cache_max_mb: int = Field(
+        default=4096,
+        ge=16,
+        le=32768,
+        title="预告片缓存上限（MB）",
+        description="手动清理预告片缓存与测试下载出口请前往插件维护设置页：/apps/top50-trailers/settings.html",
+    )
     precache_enabled: bool = Field(default=True, title="启用后台预缓存")
     precache_concurrency: int = Field(default=4, ge=1, le=8, title="预缓存并发数")
     precache_interval_minutes: int = Field(
@@ -62,7 +68,10 @@ class Settings(BaseModel):
     download_egress: Literal["直连", "自定义代理"] = Field(
         default="直连",
         title="YouTube 下载出口",
-        description="默认直连；启用自定义代理后，失败会尝试一次直连。",
+        description=(
+            "默认直连；启用自定义代理后失败会尝试直连。"
+            "出口测试请前往 /apps/top50-trailers/settings.html。"
+        ),
     )
     download_proxy: SecretStr = Field(
         default=SecretStr(""),
@@ -116,6 +125,7 @@ YOUTUBE_UNAVAILABLE = "YouTube 暂时限制此出口的新下载，已缓存预�
 PLUGIN_DIR = Path(__file__).resolve().parent
 ASSET_TYPES = {
     "app.js": "text/javascript; charset=utf-8",
+    "settings.js": "text/javascript; charset=utf-8",
     "style.css": "text/css; charset=utf-8",
 }
 
@@ -124,7 +134,7 @@ def _plugin_version() -> str:
     manifest = PLUGIN_DIR / "movieclaw-plugin.toml"
     with suppress(OSError, ValueError, KeyError):
         return str(tomllib.loads(manifest.read_text(encoding="utf-8"))["plugin"]["version"])
-    return "0.1.22"
+    return "0.1.23"
 
 
 def _minify_css(source: str) -> str:
