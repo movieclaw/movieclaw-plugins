@@ -3,7 +3,8 @@
 const pluginAPI = "/api/v1/plugins/top50-trailers";
 const subscriptionsAPI = "/api/v1/subscriptions";
 const view = document.querySelector("#view");
-const posterScroll = document.querySelector("main");
+const posterScroll = document.querySelector("#poster-scroll");
+const heroStage = document.querySelector(".hero-stage");
 const notice = document.querySelector("#notice");
 const hero = document.querySelector("#hero");
 const heroHome = document.querySelector("#hero-home");
@@ -130,12 +131,67 @@ function updatePlayback() {
   }
 }
 
+let lastViewportWidth = window.innerWidth;
+let lastViewportHeight = window.visualViewport?.height ?? window.innerHeight;
+
+function syncHeroWindow(force = false) {
+  const width = window.innerWidth;
+  const height = window.visualViewport?.height ?? window.innerHeight;
+  // Ignore minor vertical address-bar shifts on mobile so the floating poster layer never jumps.
+  const widthChanged = Math.abs(width - lastViewportWidth) >= 2;
+  const majorHeightChanged = !isMobileLayout() && Math.abs(height - lastViewportHeight) >= 2;
+  if (!force && !widthChanged && !majorHeightChanged) return;
+  lastViewportWidth = width;
+  lastViewportHeight = height;
+  if (!isMobileLayout() && height > 0) {
+    document.documentElement.style.setProperty("--hero-window", `${Math.round(height * 0.7)}px`);
+  } else {
+    document.documentElement.style.removeProperty("--hero-window");
+  }
+}
+
+syncHeroWindow(true);
+window.addEventListener("resize", () => syncHeroWindow());
+window.addEventListener("orientationchange", () => window.setTimeout(() => syncHeroWindow(true), 120));
+window.visualViewport?.addEventListener("resize", () => syncHeroWindow());
+
+function syncHeroChromeOpacity() {
+  const opacity = Math.max(0, 1 - posterScroll.scrollTop / 160);
+  document.documentElement.style.setProperty("--hero-chrome-opacity", opacity.toFixed(3));
+}
+posterScroll.addEventListener("scroll", syncHeroChromeOpacity, {passive: true});
+syncHeroChromeOpacity();
+
+// Forward wheel and touch gestures over the transparent Hero window to the poster scroll layer.
+heroHome.addEventListener("wheel", event => {
+  if (immersive.open) return;
+  posterScroll.scrollTop += event.deltaY;
+  event.preventDefault();
+}, {passive: false});
+let heroTouchY = null;
+heroHome.addEventListener("touchstart", event => {
+  if (immersive.open || event.touches.length !== 1) return;
+  if (event.target.closest("button, a, input, select")) return;
+  heroTouchY = event.touches[0].clientY;
+}, {passive: true});
+heroHome.addEventListener("touchmove", event => {
+  if (heroTouchY === null || event.touches.length !== 1) return;
+  const y = event.touches[0].clientY;
+  posterScroll.scrollTop += heroTouchY - y;
+  heroTouchY = y;
+}, {passive: true});
+heroHome.addEventListener("touchend", () => { heroTouchY = null; }, {passive: true});
+heroHome.addEventListener("touchcancel", () => { heroTouchY = null; }, {passive: true});
+
 new IntersectionObserver(([entry]) => {
   heroVisible = entry.isIntersecting;
   updatePlayback();
-}, {threshold: 0.12}).observe(heroHome);
+}, {threshold: 0.12}).observe(heroStage);
 document.addEventListener("visibilitychange", updatePlayback);
-mobileMedia.addEventListener("change", syncLayoutControls);
+mobileMedia.addEventListener("change", () => {
+  syncHeroWindow(true);
+  syncLayoutControls();
+});
 syncLayoutControls();
 
 function restoreSoundOnInteraction(event) {
@@ -246,8 +302,6 @@ function openPlayer(movie, index, trigger) {
   if (isMobileLayout() || immersive.open) return;
   const frame = window.frameElement;
   const scrollTop = posterScroll.scrollTop;
-  // Preserve the fixed hero slot and poster scroll position while moving the only player.
-  heroHome.style.minHeight = `${heroHome.offsetHeight}px`;
   // MovieClaw embeds plugin apps in a same-origin iframe beside its navigation.
   const restores = enterHostFullscreen(frame);
   returnTarget = {trigger, scrollTop, restores};
@@ -269,13 +323,14 @@ function restorePlayer() {
   returnTarget = null;
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   heroHome.append(hero);
-  heroHome.style.minHeight = "";
   closePlayer.hidden = fullscreen.hidden = true;
   expandPlayer.hidden = isMobileLayout();
   document.documentElement.classList.remove("playback-open");
   exitHostFullscreen(restores);
   void document.documentElement.offsetHeight;
+  syncHeroWindow(true);
   posterScroll.scrollTop = scrollTop ?? 0;
+  syncHeroChromeOpacity();
   trigger?.focus?.({preventScroll: true});
   window.requestAnimationFrame(() => {
     if (Math.abs(posterScroll.scrollTop - (scrollTop ?? 0)) > 1) {
@@ -283,7 +338,7 @@ function restorePlayer() {
     }
     if (!immersive.open) trigger?.focus?.({preventScroll: true});
   });
-  const bounds = heroHome.getBoundingClientRect();
+  const bounds = heroStage.getBoundingClientRect();
   heroVisible = bounds.height > 0 && bounds.bottom > 0 && bounds.top < window.innerHeight;
   userPaused = false;
   if (homeSelection) selectMovie(...homeSelection);
@@ -801,8 +856,9 @@ function selectMovie(movie, index) {
   if (current === movie) return;
   current = movie;
   hero.hidden = false;
+  document.body.classList.add("hero-ready");
   if (!immersive.open) {
-    const bounds = heroHome.getBoundingClientRect();
+    const bounds = heroStage.getBoundingClientRect();
     heroVisible = bounds.height > 0 && bounds.bottom > 0 && bounds.top < window.innerHeight;
   }
   currentTitle.textContent = movie.title;
