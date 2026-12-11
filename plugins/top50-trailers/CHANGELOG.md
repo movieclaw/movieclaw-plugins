@@ -1,5 +1,9 @@
 # 更新日志
 
+## 0.1.24
+
+将桌面闲置淡隐改为单条 `requestAnimationFrame` 连续 `smoothstep` 插值曲线（取消两阶段 `0.68` 平台期与 CSS `transition`，400ms 宽限后 2.6s 平滑淡出至 0、交互后 340ms 丝滑回升，`.hero-details` 与 `#poster-dock` 同进度同步淡出零重叠，`prefers-reduced-motion` 下保持直接显隐）；对齐海报卡片悬停与键盘 `focus-visible` 视觉规范至 MovieClaw 宿主 `PosterCard`（`16px` 圆角、`-6px` 上浮、`300ms ease-out` 阴影与 `white/25` 描边、`500ms` 海报 `1.06×` 缩放及底部暗渐变简介浮层）。
+
 ## 0.1.23
 
 优化桌面闲置淡隐为两阶段柔缓过渡（2 秒轻淡化、3 秒分离 `opacity`/`transform` 曲线微缩消隐，鼠标靠近底部提前唤起，`prefers-reduced-motion` 直接显隐）；手机端新增显式「全屏观看」按钮，仅全屏态允许尝试横屏锁定，iOS Safari 自动降级为铺满视口的伪全屏并支持退出按钮/`Esc`/系统返回手势精准恢复滚动位，同时拦截非全屏意外翻转；将「测试出口」与「清理预告片缓存」移出播放页并迁入仅管理员可见的插件维护设置页（`/apps/top50-trailers/settings.html`）。
