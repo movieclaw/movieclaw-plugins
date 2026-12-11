@@ -14,13 +14,13 @@ const clear = document.querySelector("#clear");
 const cacheProgress = document.querySelector("#cache-progress");
 const skeleton = view.firstElementChild.cloneNode(true);
 const subscribed = new Map();
-const regionNames = {
-  CN: "中国大陆", US: "美国", HK: "中国香港", TW: "中国台湾", JP: "日本", KR: "韩国", GB: "英国",
-};
+
 const currentYear = new Intl.DateTimeFormat("en", {
   timeZone: "Asia/Shanghai", year: "numeric",
 }).format(new Date());
 let cached = new Set();
+let failed = new Set();
+let youtubePaused = false;
 let titles = [];
 let current = null;
 let preparation;
@@ -82,9 +82,9 @@ function updateButtons() {
 function subscribeButton(movie) {
   const link = element("a", "", "subscribe");
   link.target = "_top";
-  link.dataset.subscribe = movie.external_id;
+  link.dataset.subscribe = movie.title_ref;
   link.addEventListener("click", event => {
-    if (!subscribed.has(movie.external_id)) {
+    if (!subscribed.has(movie.title_ref)) {
       event.preventDefault();
       openSubscription(movie);
     }
@@ -112,7 +112,7 @@ function showManage(id) {
 }
 
 async function openSubscription(movie) {
-  const target = {movie};
+  const target = {movie, kind: movie.title_ref.split(":")[1]};
   subscriptionTarget = target;
   document.querySelector("#subscribe-movie").textContent = movie.title;
   libraryField.hidden = qualityField.hidden = manageSubscription.hidden = confirmSubscription.hidden = true;
@@ -130,16 +130,16 @@ async function openSubscription(movie) {
     ]);
     if (subscriptionTarget !== target) return;
     if (preview.existing_subscription_id != null) {
-      subscribed.set(movie.external_id, preview.existing_subscription_id);
+      subscribed.set(movie.title_ref, preview.existing_subscription_id);
       updateButtons();
-      subscriptionStatus.textContent = "这部电影已订阅。";
+      subscriptionStatus.textContent = "这部影片已订阅。";
       showManage(preview.existing_subscription_id);
       return;
     }
     if (preview.status !== "ready") throw new Error("宿主未能确认这个影片条目。");
     const admin = session.role === "admin";
     if (admin) {
-      const libraries = await request("/api/v1/libraries?scope=all&kind=movie");
+      const libraries = await request(`/api/v1/libraries?scope=all&kind=${target.kind}`);
       if (subscriptionTarget !== target) return;
       library.add(new Option("按宿主规则选库", ""));
       for (const option of libraries) library.add(new Option(option.name, option.id));
@@ -149,6 +149,7 @@ async function openSubscription(movie) {
     qualityField.hidden = !(admin && target.smart?.can_edit);
     subscriptionStatus.textContent = !admin ? "将按宿主规则选库和画质。" :
       qualityField.hidden ? "画质沿用宿主订阅规则。" : "";
+    if (target.kind === "tv") subscriptionStatus.textContent += " 本次订阅将追踪未来播出的新集。";
     confirmSubscription.hidden = false;
   } catch (error) {
     if (subscriptionTarget === target) subscriptionStatus.textContent = error.message;
@@ -163,8 +164,9 @@ dialog.addEventListener("close", () => { if (!dialog.open) subscriptionTarget = 
 form.addEventListener("submit", async event => {
   event.preventDefault();
   if (!subscriptionTarget || submitting || confirmSubscription.hidden) return;
-  const {movie, smart} = subscriptionTarget;
+  const {movie, smart, kind} = subscriptionTarget;
   const payload = {title_ref: movie.title_ref};
+  if (kind === "tv") payload.follow_future = true;
   if (!libraryField.hidden && library.value) payload.library_id = Number(library.value);
   if (smart) {
     payload.selection_mode = "smart";
@@ -184,7 +186,7 @@ form.addEventListener("submit", async event => {
     const {subscription} = await request(subscriptionsAPI, {
       method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload),
     });
-    subscribed.set(movie.external_id, subscription.id);
+    subscribed.set(movie.title_ref, subscription.id);
     updateButtons();
     const jobs = subscription.wanted.map(row => row.wanted_id ?? row.id).filter(Number.isInteger);
     subscriptionStatus.textContent = `订阅 #${subscription.id} 已保存。` +
@@ -199,7 +201,8 @@ form.addEventListener("submit", async event => {
 });
 
 function metadata(movie) {
-  return [movie.release_year, ...movie.genres].filter(Boolean).join(" · ") || "暂无年份和类型";
+  return [movie.channel, `${new Intl.NumberFormat("zh-CN").format(movie.view_count ?? 0)} 次播放`]
+    .filter(Boolean).join(" · ");
 }
 
 function releaseDate(movie) {
@@ -209,19 +212,39 @@ function releaseDate(movie) {
   return `${year === currentYear ? "" : `${year}年`}${Number(month)}月${Number(day)}日`;
 }
 
+function unavailable(id) {
+  return !cached.has(id) && (youtubePaused || failed.has(id));
+}
+
 function updateCacheBadges() {
   for (const card of view.querySelectorAll(".card")) {
-    card.querySelector(".cache-badge").hidden = !cached.has(card.dataset.movieId);
+    const id = card.dataset.movieId;
+    const ready = cached.has(id);
+    const blocked = unavailable(id);
+    const poster = card.querySelector(".poster");
+    const title = card.querySelector("h2 a").textContent;
+    poster.setAttribute("aria-label", blocked ? `查看《${title}》资料，预告暂不可播` : `播放《${title}》预告片`);
+    poster.querySelector(".poster-label").textContent = ready ? "播放预告" : blocked ? "暂不可播" : "待缓存";
+    const badge = card.querySelector(".cache-badge");
+    badge.hidden = !ready && !blocked;
+    badge.textContent = ready ? "已缓存" : "暂不可播";
   }
+}
+
+function applyCacheStatus(status) {
+  cached = new Set(status.cached_ids.map(String));
+  failed = new Set((status.failed_ids || []).map(String));
+  youtubePaused = status.youtube_retry_after > 0;
+  updateCacheBadges();
 }
 
 async function pollCache() {
   let delay = 12000;
   try {
     const status = await request(`${pluginAPI}/cache/status`);
-    cached = new Set(status.cached_ids.map(String));
-    updateCacheBadges();
+    applyCacheStatus(status);
     const progress = [`已缓存 ${cached.size}/${status.total}`];
+    if (youtubePaused) progress.push("YouTube 新下载暂缓");
     if (status.active > 0) {
       progress.push(`正在下载 ${status.active} 部 · 处理至第 ${status.position} 部`);
       delay = 3000;
@@ -253,16 +276,16 @@ function imageURL(url, width) {
 
 function card(movie, index) {
   const article = element("article", "", "card");
-  article.dataset.movieId = movie.external_id;
+  article.dataset.movieId = movie.cache_id;
   const select = event => {
     event.preventDefault();
     selectMovie(movie, index);
   };
   const link = element("a", "", "poster");
-  link.href = `#movie-${movie.external_id}`;
+  link.href = `#movie-${movie.cache_id}`;
   link.addEventListener("click", select);
   link.setAttribute("aria-label", `播放《${movie.title}》预告片`);
-  link.append(element("span", "播放预告", "poster-label"));
+  link.append(element("span", "待缓存", "poster-label"));
   if (movie.poster_url) {
     const image = element("img");
     image.src = imageURL(movie.poster_url, 360);
@@ -273,7 +296,7 @@ function card(movie, index) {
     link.append(image);
   }
   const cachedBadge = element("span", "已缓存", "cache-badge");
-  cachedBadge.hidden = !cached.has(movie.external_id);
+  cachedBadge.hidden = !cached.has(movie.cache_id);
   link.append(cachedBadge);
   const info = element("div", "", "card-info");
   const title = element("h2");
@@ -289,15 +312,15 @@ function card(movie, index) {
   meta.title = meta.textContent;
   const release = element("p", "", "release");
   release.append(element("span", releaseDate(movie), "release-date"));
-  const region = regionNames[movie.release_regions?.[0]];
-  if (region) release.append(element("span", region, "release-region"));
+  release.append(element("span", "YouTube", "release-region"));
+  if (movie.country) release.append(element("span", movie.country, "release-region"));
   info.append(title, release, meta,
     element("p", movie.overview || "暂无简介", "summary"), subscribeButton(movie));
   article.append(link, info);
   return article;
 }
 
-async function play(movie) {
+async function play(movie, manual = false) {
   preparation?.abort();
   const controller = new AbortController();
   preparation = controller;
@@ -320,13 +343,23 @@ async function play(movie) {
   status.setAttribute("role", "status");
   preview.append(status);
   player.replaceChildren(preview);
+  if ((!manual || youtubePaused) && unavailable(movie.cache_id)) {
+    status.textContent = youtubePaused ? "YouTube 暂时限制新下载" : "预告片暂不可播";
+    if (!youtubePaused) {
+      const retry = element("button", "重试", "button");
+      retry.type = "button";
+      retry.addEventListener("click", () => play(movie, true));
+      preview.append(retry);
+    }
+    return;
+  }
 
   try {
-    const {url} = await request(`${pluginAPI}/prepare/${movie.external_id}`, {
+    const {url} = await request(`${pluginAPI}/prepare/${movie.cache_id}`, {
       method: "POST", signal
     });
     if (signal.aborted) return;
-    cached.add(movie.external_id);
+    cached.add(movie.cache_id);
     updateCacheBadges();
     const video = element("video");
     video.controls = true;
@@ -342,7 +375,12 @@ async function play(movie) {
     }, {once: true});
     video.addEventListener("loadeddata", () => preview.remove(), {once: true});
     video.addEventListener("error", () => {
-      if (!signal.aborted) playbackError(movie, "无法播放本地预告片");
+      if (!signal.aborted) {
+        cached.delete(movie.cache_id);
+        failed.add(movie.cache_id);
+        updateCacheBadges();
+        playbackError(movie, "无法播放本地预告片");
+      }
     }, {once: true});
     player.prepend(video);
     video.src = url;
@@ -356,7 +394,11 @@ async function play(movie) {
       }
     });
   } catch (error) {
-    if (!signal.aborted) playbackError(movie, error.message);
+    if (!signal.aborted) {
+      failed.add(movie.cache_id);
+      updateCacheBadges();
+      playbackError(movie, error.message);
+    }
   }
 }
 
@@ -364,7 +406,7 @@ function playbackError(movie, message) {
   const body = element("div", "", "player-message");
   const retry = element("button", "重试", "button");
   retry.type = "button";
-  retry.addEventListener("click", () => play(movie));
+  retry.addEventListener("click", () => play(movie, true));
   body.append(element("p", message), retry);
   player.replaceChildren(body);
 }
@@ -375,11 +417,11 @@ function selectMovie(movie, index) {
   hero.hidden = false;
   currentTitle.textContent = movie.title;
   const date = releaseDate(movie);
-  currentMeta.textContent = `${date === "待定" ? "上映待定" : `${date}上映`} · ${movie.genres.join("、") || "暂无类型"} · 榜单第 ${index + 1} 名`;
+  currentMeta.textContent = `${date === "待定" ? "上映待定" : `${date}上映`} · YouTube · ${metadata(movie)} · 榜单第 ${index + 1} 名`;
   currentOverview.textContent = movie.overview || "暂无简介";
   currentAction.replaceChildren(subscribeButton(movie));
   for (const card of view.querySelectorAll(".card")) {
-    const selected = card.dataset.movieId === movie.external_id;
+    const selected = card.dataset.movieId === movie.cache_id;
     card.classList.toggle("selected", selected);
     card.querySelector(".poster").setAttribute("aria-current", String(selected));
   }
@@ -389,9 +431,9 @@ function selectMovie(movie, index) {
 
 function selectFromHash() {
   const id = /^#movie-(\d+)$/.exec(location.hash)?.[1];
-  const match = titles.findIndex(movie => movie.external_id === id);
+  const match = titles.findIndex(movie => movie.cache_id === id);
   if (id && match === -1) feedback("该影片已离开榜单");
-  const index = Math.max(match, 0);
+  const index = match >= 0 ? match : Math.max(0, titles.findIndex(movie => cached.has(movie.cache_id)));
   if (titles.length) selectMovie(titles[index], index);
 }
 
@@ -401,18 +443,24 @@ async function load() {
   view.replaceChildren(skeleton.cloneNode(true));
   try {
     const ranking = await request(`${pluginAPI}/ranking`, {headers: {"Accept-Language": "zh-Hans"}});
+    if (ranking.pending && !ranking.titles.length) {
+      feedback("正在整理预告片榜单…");
+      window.setTimeout(load, 5000);
+      return;
+    }
     titles = ranking.titles;
-    region.value = ranking.region;
-    if (ranking.stale) feedback("TMDB 暂不可用，正在显示上一次的榜单");
+    await request(`${pluginAPI}/cache/status`).then(applyCacheStatus).catch(() => {});
+    if (ranking.stale) feedback("正在显示上一次成功生成的榜单");
     const grid = element("div", "", "grid");
     titles.forEach((movie, index) => grid.append(card(movie, index)));
-    view.replaceChildren(titles.length ? grid : element("p", "暂无即将上映的电影", "state-panel"));
+    view.replaceChildren(titles.length ? grid : element("p", "近 30 天暂无符合条件的电影预告", "state-panel"));
+    updateCacheBadges();
     selectFromHash();
   } catch (error) {
     const panel = element("div", "", "state-panel");
     const retry = element("button", "重新加载榜单", "button");
     retry.addEventListener("click", load);
-    panel.append(element("p", error.message || "暂时无法加载即将上映的电影"), retry);
+    panel.append(element("p", error.message || "暂时无法加载电影预告"), retry);
     view.replaceChildren(panel);
   } finally {
     view.setAttribute("aria-busy", "false");
@@ -423,9 +471,9 @@ window.addEventListener("hashchange", selectFromHash);
 
 async function refreshSubscriptions() {
   try {
-    const rows = await request(`${subscriptionsAPI}?kind=movie`);
+    const rows = await request(subscriptionsAPI);
     subscribed.clear();
-    for (const row of rows) subscribed.set(String(row.media.tmdb_id), row.id);
+    for (const row of rows) subscribed.set(`tmdb:${row.media.kind}:${row.media.tmdb_id}`, row.id);
     updateButtons();
   } catch {
     feedback("暂时无法读取订阅状态，请在宿主影片详情中查看", true);
@@ -438,36 +486,9 @@ document.addEventListener("visibilitychange", () => {
 });
 
 const settingsAPI = "/api/v1/app/plugins/top50-trailers/settings";
-const region = document.querySelector("#region");
 request(settingsAPI).then(settings => {
-  if (!settings.editable) return;
-  document.querySelector("#region-setting").hidden = false;
-  region.value = settings.values.upcoming_region;
-  clear.hidden = false;
+  clear.hidden = !settings.editable;
 }).catch(() => {});
-
-region.addEventListener("change", async () => {
-  region.disabled = true;
-  try {
-    await request(settingsAPI, {
-      method: "PUT", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({values: {upcoming_region: region.value}}),
-    });
-    preparation?.abort();
-    player.replaceChildren();
-    hero.hidden = true;
-    current = null;
-    cached.clear();
-    await load();
-  } catch (error) {
-    feedback(error.message, true);
-    await request(settingsAPI).then(settings => {
-      region.value = settings.values.upcoming_region;
-    }).catch(() => {});
-  } finally {
-    region.disabled = false;
-  }
-});
 
 clear.addEventListener("click", async () => {
   if (!window.confirm("清理所有已缓存的预告片？下次观看时会重新下载。")) return;
