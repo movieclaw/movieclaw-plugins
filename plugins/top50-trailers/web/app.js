@@ -26,6 +26,32 @@ const subscribed = new Map();
 const currentYear = new Intl.DateTimeFormat("en", {
   timeZone: "Asia/Shanghai", year: "numeric",
 }).format(new Date());
+const MUTE_STORAGE_KEY = "top50-trailers.muted";
+const mobileMedia = window.matchMedia("(max-width: 768px), (pointer: coarse)");
+
+function isMobileLayout() {
+  return mobileMedia.matches;
+}
+
+function readMutePref() {
+  try {
+    const saved = window.localStorage.getItem(MUTE_STORAGE_KEY);
+    if (saved === "1") return true;
+    if (saved === "0") return false;
+  } catch {
+    // Ignore storage access errors in restricted browsing contexts.
+  }
+  return false;
+}
+
+function saveMutePref(value) {
+  try {
+    window.localStorage.setItem(MUTE_STORAGE_KEY, value ? "1" : "0");
+  } catch {
+    // Ignore storage write failures.
+  }
+}
+
 let cached = new Set();
 let failed = new Set();
 let youtubePaused = false;
@@ -37,7 +63,17 @@ let homeSelection;
 let returnTarget;
 let heroVisible = false;
 let userPaused = false;
-let muted = true;
+let preferredMuted = readMutePref();
+let autoplayMutedFallback = false;
+let muted = preferredMuted;
+
+function syncLayoutControls() {
+  expandPlayer.hidden = isMobileLayout() || immersive.open;
+  if (isMobileLayout() && immersive.open) {
+    immersive.close();
+    restorePlayer();
+  }
+}
 
 function syncPlayback() {
   const video = player.querySelector("video");
@@ -45,18 +81,48 @@ function syncPlayback() {
   const playing = Boolean(video && !video.paused);
   togglePlay.textContent = playing ? "暂停" : "播放";
   togglePlay.setAttribute("aria-pressed", String(playing));
-  toggleMute.textContent = muted ? "取消静音" : "静音";
+  if (autoplayMutedFallback) {
+    toggleMute.textContent = "点击开启声音";
+    toggleMute.dataset.hint = "unmute";
+  } else {
+    toggleMute.textContent = muted ? "取消静音" : "静音";
+    delete toggleMute.dataset.hint;
+  }
   toggleMute.setAttribute("aria-pressed", String(muted));
+  syncLayoutControls();
+}
+
+function attemptPlay(video) {
+  video.muted = muted;
+  const attempt = video.play();
+  if (!attempt || typeof attempt.catch !== "function") {
+    syncPlayback();
+    return;
+  }
+  attempt.then(syncPlayback).catch(error => {
+    if (error?.name === "AbortError" || player.querySelector("video") !== video) return;
+    if (!muted && !preferredMuted) {
+      autoplayMutedFallback = true;
+      muted = true;
+      video.muted = true;
+      syncPlayback();
+      video.play().then(syncPlayback).catch(syncPlayback);
+    } else {
+      syncPlayback();
+    }
+  });
 }
 
 function updatePlayback() {
   const visible = !document.hidden && (immersive.open || heroVisible);
   const video = player.querySelector("video");
   if (video) {
+    video.muted = muted;
     if (visible && !userPaused) {
-      video.play().catch(() => {});
+      attemptPlay(video);
     } else {
       video.pause();
+      syncPlayback();
     }
   } else if (visible && current && !preparation) {
     play(current);
@@ -68,6 +134,27 @@ new IntersectionObserver(([entry]) => {
   updatePlayback();
 }, {threshold: 0.12}).observe(heroHome);
 document.addEventListener("visibilitychange", updatePlayback);
+mobileMedia.addEventListener("change", syncLayoutControls);
+syncLayoutControls();
+
+function restoreSoundOnInteraction(event) {
+  if (!autoplayMutedFallback || preferredMuted) return;
+  if (event?.target?.closest?.("#toggle-mute")) return;
+  autoplayMutedFallback = false;
+  muted = false;
+  const video = player.querySelector("video");
+  if (video) {
+    video.muted = false;
+    const visible = !document.hidden && (immersive.open || heroVisible);
+    if (video.paused && !userPaused && visible) {
+      video.play().then(syncPlayback).catch(syncPlayback);
+    }
+  }
+  syncPlayback();
+}
+for (const eventName of ["pointerdown", "keydown"]) {
+  document.addEventListener(eventName, restoreSoundOnInteraction, {capture: true});
+}
 
 togglePlay.addEventListener("click", () => {
   const video = player.querySelector("video");
@@ -78,13 +165,21 @@ togglePlay.addEventListener("click", () => {
 toggleMute.addEventListener("click", () => {
   const video = player.querySelector("video");
   if (!video) return;
-  muted = !muted;
+  if (autoplayMutedFallback) {
+    autoplayMutedFallback = false;
+    preferredMuted = false;
+    muted = false;
+  } else {
+    preferredMuted = !muted;
+    muted = preferredMuted;
+  }
+  saveMutePref(preferredMuted);
   video.muted = muted;
   updatePlayback();
   syncPlayback();
 });
 expandPlayer.addEventListener("click", () => {
-  if (!current || immersive.open) return;
+  if (isMobileLayout() || !current || immersive.open) return;
   const index = titles.indexOf(current);
   openPlayer(current, index >= 0 ? index : 0, expandPlayer);
 });
@@ -147,7 +242,7 @@ function exitHostFullscreen(restores) {
 }
 
 function openPlayer(movie, index, trigger) {
-  if (immersive.open) return;
+  if (isMobileLayout() || immersive.open) return;
   const frame = window.frameElement;
   const x = window.scrollX;
   const y = window.scrollY;
@@ -175,16 +270,17 @@ function restorePlayer() {
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   heroHome.append(hero);
   heroHome.style.minHeight = "";
-  expandPlayer.hidden = false;
   closePlayer.hidden = fullscreen.hidden = true;
+  expandPlayer.hidden = isMobileLayout();
   document.documentElement.classList.remove("playback-open");
   exitHostFullscreen(restores);
   void document.documentElement.offsetHeight;
   window.scrollTo(x ?? 0, y ?? 0);
+  trigger?.focus?.({preventScroll: true});
   window.requestAnimationFrame(() => {
     if (Math.abs(window.scrollY - (y ?? 0)) > 1) window.scrollTo(x ?? 0, y ?? 0);
+    if (!immersive.open) trigger?.focus?.({preventScroll: true});
   });
-  trigger?.focus?.({preventScroll: true});
   const bounds = heroHome.getBoundingClientRect();
   heroVisible = bounds.bottom > 0 && bounds.top < window.innerHeight;
   userPaused = false;
@@ -466,12 +562,27 @@ function imageURL(url, width) {
   return `/api/v1/images/proxy?w=${width}&url=${encodeURIComponent(url)}`;
 }
 
+function selectInPlace(movie, index) {
+  homeSelection = [movie, index];
+  const bounds = heroHome.getBoundingClientRect();
+  if (bounds.top < -20 || bounds.bottom < 120) {
+    heroHome.scrollIntoView({behavior: "smooth", block: "start"});
+  }
+  heroVisible = true;
+  if (current === movie) {
+    userPaused = false;
+    updatePlayback();
+    return;
+  }
+  selectMovie(movie, index);
+}
+
 function card(movie, index) {
   const article = element("article", "", "card");
   article.dataset.movieId = movie.cache_id;
   const select = event => {
     event.preventDefault();
-    openPlayer(movie, index, event.currentTarget);
+    selectInPlace(movie, index);
   };
   const link = element("a", "", "poster");
   link.href = `#movie-${movie.cache_id}`;
@@ -559,7 +670,7 @@ async function play(movie, manual = false) {
     video.preload = "metadata";
     if (artwork) video.poster = artwork;
     video.setAttribute("aria-label", `《${movie.title}》预告片`);
-    for (const event of ["play", "pause"]) video.addEventListener(event, syncPlayback);
+    for (const event of ["play", "pause", "volumechange"]) video.addEventListener(event, syncPlayback);
     video.addEventListener("loadeddata", () => preview.remove(), {once: true});
     video.addEventListener("error", () => {
       if (!signal.aborted) {
@@ -625,7 +736,7 @@ function selectMovie(movie, index) {
   }
   player.replaceChildren();
   userPaused = false;
-  muted = true;
+  muted = preferredMuted || autoplayMutedFallback;
   syncPlayback();
   updatePlayback();
 }

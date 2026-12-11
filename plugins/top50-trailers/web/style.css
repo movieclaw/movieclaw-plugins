@@ -220,6 +220,7 @@ a { color: inherit; text-decoration: none; }
   color: var(--muted);
   text-align: center;
 }
+/* Desktop immersive hero & explicit fullscreen overlay. */
 .hero {
   position: relative;
   isolation: isolate;
@@ -231,6 +232,10 @@ a { color: inherit; text-decoration: none; }
   overflow: clip;
   color: #fff;
   background: #000;
+}
+.hero-stage {
+  position: absolute;
+  inset: 0;
 }
 #immersive {
   position: fixed;
@@ -269,6 +274,9 @@ a { color: inherit; text-decoration: none; }
   -webkit-backdrop-filter: blur(12px);
   pointer-events: auto;
 }
+.hero-controls .button[data-hint="unmute"] {
+  border-color: var(--accent);
+}
 .hero-controls .button:disabled { opacity: .65; }
 .hero-details {
   position: absolute;
@@ -286,6 +294,7 @@ a { color: inherit; text-decoration: none; }
   align-items: center;
   gap: .75rem;
 }
+.hero-heading > div:first-child { min-width: 0; }
 .hero h1 {
   font-size: clamp(1.375rem, 3vw, 2.75rem);
   text-shadow: 0 1px 8px rgb(0 0 0 / 60%);
@@ -322,7 +331,8 @@ a { color: inherit; text-decoration: none; }
   .card-info a:hover { text-decoration: underline; text-underline-offset: .15em; }
 }
 .button:active:not(:disabled), .poster:active { opacity: .82; }
-@media (max-width: 767px) {
+/* Mobile / coarse-pointer layout: regular 16:9 uncropped player, fixed-height info, no fullscreen overlay. */
+@media (max-width: 768px), (pointer: coarse) {
   :root {
     --gutter: 1rem;
     --body-size: 16px;
@@ -338,17 +348,92 @@ a { color: inherit; text-decoration: none; }
   .card .subscribe { padding-inline: .375rem; font-size: 13px; }
   .hero .subscribe { min-width: 6rem; padding-inline: .625rem; font-size: 14px; }
   #notice:not(:empty) { bottom: calc(5rem + env(safe-area-inset-bottom, 0px)); }
+  #hero-home {
+    max-width: 100rem;
+    margin: auto;
+    padding: var(--gutter) var(--gutter) 0;
+  }
   .hero {
-    height: max(56.25vw, 65vh);
-    height: max(56.25vw, 65dvh);
-    min-height: max(56.25vw, 65vh);
-    min-height: max(56.25vw, 65dvh);
+    position: static;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: auto;
+    min-height: 0;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    overflow: hidden;
+    background: var(--fill);
+    color: var(--text);
   }
-  .hero h1 { font-size: clamp(1.25rem, 5.5vw, 1.75rem); }
+  .hero-stage {
+    position: relative;
+    inset: auto;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    background: #000;
+    overflow: hidden;
+  }
+  .player video, .player-art { object-fit: contain; }
+  .hero-controls {
+    position: static;
+    inset: auto;
+    justify-content: flex-start;
+    padding: .625rem .75rem;
+    background: var(--mc-surface-inset, var(--fill));
+    border-bottom: 1px solid var(--line);
+    pointer-events: auto;
+  }
+  .hero-controls .button {
+    padding-inline: .75rem;
+    font-size: 13px;
+    background: var(--fill);
+    color: var(--text);
+    border-color: var(--line);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .hero-controls .button[data-hint="unmute"] {
+    border-color: var(--accent);
+  }
+  #expand-player, #fullscreen, #close-player, #immersive {
+    display: none !important;
+  }
   .hero-details {
-    padding: 1.5rem var(--gutter) max(1rem, env(safe-area-inset-bottom));
+    position: static;
+    inset: auto;
+    height: 9rem;
+    max-height: 9rem;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+    gap: .375rem;
+    padding: .75rem;
+    background: transparent;
   }
-  .hero-controls .button { padding-inline: .625rem; font-size: 13px; }
+  .hero h1 {
+    font-size: 18px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-shadow: none;
+    color: var(--text);
+  }
+  .hero .meta {
+    color: var(--muted);
+    text-shadow: none;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+  .hero .summary {
+    margin-block-start: 0;
+    color: var(--muted);
+    text-shadow: none;
+    -webkit-line-clamp: 2;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .card, .button, .btn-accent.media-cta { transition: none; }
