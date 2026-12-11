@@ -1,0 +1,21 @@
+[plugin]
+id = "top50-trailers"
+title = "Top50 预告片"
+version = "0.1.25"
+entry = "top50_trailers"
+runtime = "process"
+sdk = "^1.0"
+description = "浏览 YouTube 近一月电影预告，在 MovieClaw 订阅正片，后台缓存并播放预告片。"
+
+[requires]
+"host-ops" = "^1.0"
+"plugin-files" = "^1.0"
+"plugin-routes" = "^1.0"
+"subscription.created" = "^2.0"
+
+[permissions]
+operations = ["discover.get-title-details", "search.titles"]
+network = true
+
+[dependencies]
+lock = "requirements.lock"
