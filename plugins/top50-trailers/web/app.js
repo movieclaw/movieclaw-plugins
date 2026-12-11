@@ -3,6 +3,7 @@
 const pluginAPI = "/api/v1/plugins/top50-trailers";
 const subscriptionsAPI = "/api/v1/subscriptions";
 const view = document.querySelector("#view");
+const posterScroll = document.querySelector("main");
 const notice = document.querySelector("#notice");
 const hero = document.querySelector("#hero");
 const heroHome = document.querySelector("#hero-home");
@@ -244,13 +245,12 @@ function exitHostFullscreen(restores) {
 function openPlayer(movie, index, trigger) {
   if (isMobileLayout() || immersive.open) return;
   const frame = window.frameElement;
-  const x = window.scrollX;
-  const y = window.scrollY;
-  // Preserve the document height and scroll position while moving the only player.
+  const scrollTop = posterScroll.scrollTop;
+  // Preserve the fixed hero slot and poster scroll position while moving the only player.
   heroHome.style.minHeight = `${heroHome.offsetHeight}px`;
   // MovieClaw embeds plugin apps in a same-origin iframe beside its navigation.
   const restores = enterHostFullscreen(frame);
-  returnTarget = {trigger, x, y, restores};
+  returnTarget = {trigger, scrollTop, restores};
   immersive.append(hero);
   expandPlayer.hidden = true;
   closePlayer.hidden = false;
@@ -265,7 +265,7 @@ function openPlayer(movie, index, trigger) {
 
 function restorePlayer() {
   if (!returnTarget) return;
-  const {trigger, x, y, restores} = returnTarget;
+  const {trigger, scrollTop, restores} = returnTarget;
   returnTarget = null;
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   heroHome.append(hero);
@@ -275,14 +275,16 @@ function restorePlayer() {
   document.documentElement.classList.remove("playback-open");
   exitHostFullscreen(restores);
   void document.documentElement.offsetHeight;
-  window.scrollTo(x ?? 0, y ?? 0);
+  posterScroll.scrollTop = scrollTop ?? 0;
   trigger?.focus?.({preventScroll: true});
   window.requestAnimationFrame(() => {
-    if (Math.abs(window.scrollY - (y ?? 0)) > 1) window.scrollTo(x ?? 0, y ?? 0);
+    if (Math.abs(posterScroll.scrollTop - (scrollTop ?? 0)) > 1) {
+      posterScroll.scrollTop = scrollTop ?? 0;
+    }
     if (!immersive.open) trigger?.focus?.({preventScroll: true});
   });
   const bounds = heroHome.getBoundingClientRect();
-  heroVisible = bounds.bottom > 0 && bounds.top < window.innerHeight;
+  heroVisible = bounds.height > 0 && bounds.bottom > 0 && bounds.top < window.innerHeight;
   userPaused = false;
   if (homeSelection) selectMovie(...homeSelection);
   updatePlayback();
@@ -633,10 +635,6 @@ function imageURL(url, width) {
 
 function selectInPlace(movie, index) {
   homeSelection = [movie, index];
-  const bounds = heroHome.getBoundingClientRect();
-  if (bounds.top < -20 || bounds.bottom < 120) {
-    heroHome.scrollIntoView({behavior: "smooth", block: "start"});
-  }
   heroVisible = true;
   if (current === movie) {
     userPaused = false;
@@ -803,6 +801,10 @@ function selectMovie(movie, index) {
   if (current === movie) return;
   current = movie;
   hero.hidden = false;
+  if (!immersive.open) {
+    const bounds = heroHome.getBoundingClientRect();
+    heroVisible = bounds.height > 0 && bounds.bottom > 0 && bounds.top < window.innerHeight;
+  }
   currentTitle.textContent = movie.title;
   const date = releaseDate(movie);
   currentMeta.textContent = [
@@ -928,7 +930,7 @@ async function load() {
         nodes.push(loadMoreSentinel);
         loadMoreObserver = new IntersectionObserver(entries => {
           if (entries.some(entry => entry.isIntersecting)) loadMore();
-        }, {rootMargin: "400px"});
+        }, {root: posterScroll, rootMargin: "400px"});
         loadMoreObserver.observe(loadMoreSentinel);
       }
       view.replaceChildren(...nodes);

@@ -124,7 +124,7 @@ def _plugin_version() -> str:
     manifest = PLUGIN_DIR / "movieclaw-plugin.toml"
     with suppress(OSError, ValueError, KeyError):
         return str(tomllib.loads(manifest.read_text(encoding="utf-8"))["plugin"]["version"])
-    return "0.1.19"
+    return "0.1.20"
 
 
 def _minify_css(source: str) -> str:

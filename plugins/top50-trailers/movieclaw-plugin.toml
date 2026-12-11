@@ -1,7 +1,7 @@
 [plugin]
 id = "top50-trailers"
 title = "Top50 预告片"
-version = "0.1.19"
+version = "0.1.20"
 entry = "top50_trailers"
 runtime = "process"
 sdk = "^1.0"
