@@ -31,7 +31,7 @@ class SegmentShortsPluginTest(unittest.TestCase):
         plugin = manifest["plugin"]
         theme = manifest["theme"]
         self.assertEqual(plugin["id"], "segment-shorts")
-        self.assertEqual(plugin["version"], "0.1.1")
+        self.assertEqual(plugin["version"], "0.1.2")
         self.assertEqual(manifest["requires"]["ui.theme"], "^1.3")
         self.assertEqual(theme["layout"], "panel")
         self.assertTrue(theme["glass"])
@@ -92,13 +92,16 @@ class SegmentShortsPluginTest(unittest.TestCase):
                     f"Unscoped CSS selector found: {selector}",
                 )
 
-        # Visual baseline invariants (top50-trailers 0.1.25).
+        # Visual baseline invariants (top50-trailers 0.1.25 + soft selected state without hard white outline).
         self.assertIn("600ms cubic-bezier(0.25, 0.1, 0.25, 1)", css)
         self.assertIn("280ms cubic-bezier(0.25, 0.1, 0.25, 1)", css)
         self.assertIn("translateY(-6px)", css)
         self.assertIn("0 22px 50px rgba(0, 0, 0, 0.6)", css)
         self.assertIn("scale(1.06)", css)
         self.assertIn("border-radius: 16px;", css)
+        self.assertNotIn("0 0 0 1.5px var(--ss-accent)", css)
+        self.assertIn(".ss-card.ss-selected::after", css)
+        self.assertIn("outline: 2px solid var(--accent-ring", css)
 
     def test_api_policy_404_fallback_and_clip_filter_in_node(self) -> None:
         script = r"""
@@ -185,7 +188,7 @@ assert.equal(captured.body.favorite, true);
         if not pack_script.is_file():
             self.skipTest("scripts/pack.py not present")
         with tempfile.TemporaryDirectory() as tmp:
-            out = Path(tmp) / "segment-shorts-0.1.1.mcplugin"
+            out = Path(tmp) / "segment-shorts-0.1.2.mcplugin"
             res = subprocess.run(
                 [sys.executable, str(pack_script), str(PLUGIN_DIR), "--output", str(out)],
                 capture_output=True,
