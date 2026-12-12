@@ -167,6 +167,7 @@ export function SegmentShortsHero() {
   // Desktop idle pure-opacity fade state (aligns with top50-trailers 0.1.25: 600ms out / 280ms in).
   const [dockHidden, setDockHidden] = useState(false);
   const [dockFading, setDockFading] = useState(false);
+  const [heroHovered, setHeroHovered] = useState(false);
   const [canScrollPrev, setCanScrollPrev] = useState(false);
   const [canScrollNext, setCanScrollNext] = useState(false);
 
@@ -806,64 +807,113 @@ export function SegmentShortsHero() {
     </div>
   );
 
-  const renderControlBar = (inModal: boolean) => (
-    <div className="ss-controls">
-      <button
-        type="button"
-        className="ss-btn"
-        onClick={handleTogglePlay}
-        aria-pressed={playing}
-      >
-        {playing ? <PauseIcon /> : <PlayIcon className="ss-btn-icon" />}
-        <span>{playing ? "暂停" : "播放"}</span>
-      </button>
-      <button
-        type="button"
-        className="ss-btn"
-        data-ss-mute-btn="1"
-        data-hint={autoplayMutedFallback ? "unmute" : undefined}
-        onClick={handleToggleMute}
-        aria-pressed={muted}
-      >
-        {muted ? <VolumeOffIcon /> : <VolumeOnIcon />}
-        <span>{muteLabel}</span>
-      </button>
-      {!inModal ? (
-        <button
-          type="button"
-          className="ss-btn"
-          onClick={openImmersive}
-          aria-label="全屏观看"
-          data-testid="ss-expand-fullscreen"
+  const renderControlBar = (inModal: boolean) => {
+    // Mobile inline Hero: only show explicit "全屏观看" button (no pause/mute bar).
+    if (!inModal && isMobile) {
+      return (
+        <div className="ss-controls ss-controls--mobile-fs">
+          <button
+            type="button"
+            className="ss-btn"
+            onClick={openImmersive}
+            aria-label="全屏观看"
+            data-testid="ss-expand-fullscreen"
+          >
+            <FullscreenIcon />
+            <span>全屏观看</span>
+          </button>
+        </div>
+      );
+    }
+
+    const groupHandlers =
+      !inModal && !isMobile
+        ? {
+            onMouseEnter: () => {
+              dockHoveringRef.current = true;
+              cancelIdleHide();
+              triggerDockHidden(false);
+            },
+            onMouseLeave: () => {
+              dockHoveringRef.current = false;
+              scheduleIdleHide();
+            },
+          }
+        : undefined;
+
+    return (
+      <div className="ss-controls" data-testid="ss-controls-bar">
+        <div
+          className="ss-control-pill"
+          role="group"
+          aria-label="播放控制"
+          data-testid="ss-control-pill"
+          {...groupHandlers}
         >
-          <FullscreenIcon />
-          <span>全屏观看</span>
-        </button>
-      ) : (
-        <button
-          type="button"
-          className="ss-btn"
-          onClick={closeImmersive}
-          aria-label="退出全屏"
-          data-testid="ss-exit-fullscreen"
-        >
-          <ExitFullscreenIcon />
-          <span>退出播放</span>
-        </button>
-      )}
-      {!inModal && policy?.supported && (
-        <a
-          href="/settings/profile"
-          target="_top"
-          className="ss-btn ss-btn-icon-only"
-          title="个人片段预切开关"
-          aria-label="个人片段预切开关"
-        >
-          <GearIcon className="ss-btn-icon" />
-        </a>
-      )}
-    </div>
-  );
+          <button
+            type="button"
+            className="ss-control-btn"
+            onClick={handleTogglePlay}
+            aria-pressed={playing}
+            aria-label={playing ? "暂停" : "播放"}
+            title={playing ? "暂停" : "播放"}
+          >
+            {playing ? <PauseIcon /> : <PlayIcon className="ss-btn-icon" />}
+            <span>{playing ? "暂停" : "播放"}</span>
+          </button>
+          <button
+            type="button"
+            className="ss-control-btn"
+            data-ss-mute-btn="1"
+            data-hint={autoplayMutedFallback ? "unmute" : undefined}
+            onClick={handleToggleMute}
+            aria-pressed={muted}
+            aria-label={muteLabel}
+            title={muteLabel}
+          >
+            {muted ? <VolumeOffIcon /> : <VolumeOnIcon />}
+            <span>{muteLabel}</span>
+          </button>
+          {!inModal ? (
+            <button
+              type="button"
+              className="ss-control-btn"
+              onClick={openImmersive}
+              aria-label="全屏观看"
+              title="全屏观看"
+              data-testid="ss-expand-fullscreen"
+            >
+              <FullscreenIcon />
+              <span>全屏</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="ss-control-btn"
+              onClick={closeImmersive}
+              aria-label="退出全屏"
+              title="退出全屏"
+              data-testid="ss-exit-fullscreen"
+            >
+              <ExitFullscreenIcon />
+              <span>退出播放</span>
+            </button>
+          )}
+          {!inModal && policy?.supported && (
+            <a
+              href="/settings/profile"
+              target="_top"
+              className="ss-control-btn ss-control-btn--icon"
+              title="个人片段预切开关"
+              aria-label="个人片段预切开关"
+            >
+              <GearIcon className="ss-btn-icon" />
+            </a>
+          )}
+        </div>
+      </div>
+    );
+  };
 
   const immersivePortal =
     immersiveOpen && typeof document !== "undefined"
@@ -916,9 +966,18 @@ export function SegmentShortsHero() {
     <>
       <section
         ref={heroRef}
-        className={`ss-hero ${dockHidden ? "ss-dock-is-hidden" : ""} ${dockFading ? "ss-dock-fading" : ""}`}
+        className={`ss-hero ${heroHovered ? "ss-hero-hovered" : ""} ${dockHidden ? "ss-dock-is-hidden" : ""} ${dockFading ? "ss-dock-fading" : ""}`}
         aria-label="预切片段沉浸首屏"
         data-testid="segment-shorts-hero"
+        onMouseEnter={() => {
+          if (isMobile) return;
+          setHeroHovered(true);
+          wakeDock();
+        }}
+        onMouseLeave={() => {
+          if (isMobile) return;
+          setHeroHovered(false);
+        }}
         onMouseMove={wakeDock}
         onPointerDown={wakeDock}
       >

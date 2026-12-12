@@ -794,8 +794,9 @@ html[data-theme="segment-shorts"] .ss-hero {
   position: relative;
   isolation: isolate;
   width: 100%;
-  height: clamp(580px, calc(100dvh - 32px), 900px);
-  overflow: hidden;
+  height: clamp(620px, calc(100dvh - 32px), 900px);
+  margin-bottom: 40px;
+  overflow: visible;
   border-radius: var(--ss-radius-hero);
   background: #000;
   color: #fff;
@@ -866,6 +867,7 @@ html[data-theme="segment-shorts"] .ss-stage {
   width: 100%;
   height: 100%;
   overflow: clip;
+  border-radius: var(--ss-radius-hero);
   background: #000;
   transform: translateZ(0);
 }
@@ -894,7 +896,7 @@ html[data-theme="segment-shorts"] .ss-stage-vignette {
     linear-gradient(90deg, rgba(0, 0, 0, 0.38) 0%, transparent 48%);
 }
 
-/* Top-right controls bar (frosted pills, 8pt grid) */
+/* Top-right Apple TV frosted capsule group: hidden at rest, fades in on hero hover/focus, fades out with idle 2.4s */
 html[data-theme="segment-shorts"] .ss-controls {
   position: absolute;
   z-index: 4;
@@ -902,10 +904,97 @@ html[data-theme="segment-shorts"] .ss-controls {
   display: flex;
   justify-content: flex-end;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
   padding: 24px;
   pointer-events: none;
+}
+
+html[data-theme="segment-shorts"] .ss-hero .ss-controls {
+  opacity: 0;
+  transition: opacity 600ms var(--ss-ease);
+}
+
+html[data-theme="segment-shorts"] .ss-hero.ss-dock-fading .ss-controls {
+  will-change: opacity;
+}
+
+html[data-theme="segment-shorts"] .ss-hero.ss-hero-hovered:not(.ss-dock-is-hidden) .ss-controls,
+html[data-theme="segment-shorts"] .ss-hero:hover:not(.ss-dock-is-hidden) .ss-controls,
+html[data-theme="segment-shorts"] .ss-hero:focus-within:not(.ss-dock-is-hidden) .ss-controls {
+  opacity: 1;
+  transition: opacity 280ms var(--ss-ease);
+}
+
+html[data-theme="segment-shorts"] .ss-hero.ss-dock-is-hidden .ss-controls {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 600ms var(--ss-ease);
+}
+
+html[data-theme="segment-shorts"] .ss-control-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 38px;
+  padding: 2px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(28, 28, 30, 0.68);
+  backdrop-filter: blur(30px) saturate(180%);
+  -webkit-backdrop-filter: blur(30px) saturate(180%);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.36);
+  pointer-events: auto;
+}
+
+html[data-theme="segment-shorts"] .ss-hero:not(.ss-hero-hovered):not(:hover):not(:focus-within) .ss-control-pill,
+html[data-theme="segment-shorts"] .ss-hero.ss-dock-is-hidden .ss-control-pill {
+  pointer-events: none;
+}
+
+html[data-theme="segment-shorts"] .ss-control-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.84);
+  font: 500 12.5px/1 var(--ss-font);
+  letter-spacing: -0.01em;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  outline: none;
+  transition:
+    background-color 240ms var(--ss-ease),
+    color 240ms var(--ss-ease),
+    transform 200ms var(--ss-ease);
+}
+
+html[data-theme="segment-shorts"] .ss-control-btn--icon {
+  width: 34px;
+  padding: 0;
+}
+
+html[data-theme="segment-shorts"] .ss-control-btn .ss-btn-icon {
+  width: 16px;
+  height: 16px;
+}
+
+html[data-theme="segment-shorts"] .ss-control-btn[data-hint="unmute"] {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+html[data-theme="segment-shorts"] .ss-control-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+html[data-theme="segment-shorts"] .ss-control-btn:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.55);
+  outline-offset: 2px;
 }
 
 html[data-theme="segment-shorts"] .ss-btn {
@@ -1002,14 +1091,14 @@ html[data-theme="segment-shorts"] .ss-btn-icon {
   stroke-linejoin: round;
 }
 
-/* Title & action area above poster rail (pure opacity fade) */
+/* Title & action area above poster rail (pure opacity fade; 32px gap to rail top) */
 html[data-theme="segment-shorts"] .ss-details {
   position: absolute;
   z-index: 2;
   left: 0;
   right: 0;
   bottom: var(--ss-dock-h);
-  padding: 32px var(--ss-gutter) 24px;
+  padding: 32px var(--ss-gutter) 32px;
   background: linear-gradient(180deg, transparent 0%, rgba(0, 0, 0, 0.34) 100%);
   opacity: 1;
   transition: opacity 280ms var(--ss-ease);
@@ -1100,13 +1189,14 @@ html[data-theme="segment-shorts"] .ss-dock.ss-dock-hidden {
 }
 
 html[data-theme="segment-shorts"] .ss-dock-sheet {
+  border-radius: 0 0 var(--ss-radius-hero) var(--ss-radius-hero);
   background: rgba(16, 16, 18, 0.52);
   backdrop-filter: blur(30px) saturate(180%);
   -webkit-backdrop-filter: blur(30px) saturate(180%);
 }
 
 html[data-theme="segment-shorts"] .ss-dock-inner {
-  padding: 16px var(--ss-gutter) 20px;
+  padding: 20px var(--ss-gutter) 0;
 }
 
 html[data-theme="segment-shorts"] .ss-dock-header {
@@ -1149,11 +1239,11 @@ html[data-theme="segment-shorts"] .ss-dock-nav {
 
 html[data-theme="segment-shorts"] .ss-rail-viewport {
   overflow-x: auto;
-  overflow-y: hidden;
-  padding-top: 8px;
-  padding-bottom: 16px;
-  margin-top: -8px;
-  margin-bottom: -16px;
+  overflow-y: visible;
+  padding-top: 16px;
+  padding-bottom: 40px;
+  margin-top: -16px;
+  margin-bottom: 0;
   scroll-snap-type: x proximity;
   overscroll-behavior-x: contain;
   -webkit-overflow-scrolling: touch;
@@ -1451,6 +1541,10 @@ html[data-theme="segment-shorts"] .ss-immersive-details {
     transform: translateY(0);
     opacity: 1;
   }
+  html[data-theme="segment-shorts"] .ss-control-btn:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+  }
   html[data-theme="segment-shorts"] .ss-btn:hover:not(:disabled) {
     background: var(--ss-frost-hover);
     color: #ffffff;
@@ -1480,10 +1574,11 @@ html[data-theme="segment-shorts"] .ss-immersive-details {
 
   html[data-theme="segment-shorts"] .ss-hero {
     height: auto;
+    margin-bottom: 0;
     overflow: visible;
     border-radius: 0;
     background: transparent;
-    padding: 8px var(--ss-gutter) 16px;
+    padding: 8px var(--ss-gutter) 0;
     display: flex;
     flex-direction: column;
     gap: 0;
@@ -1508,7 +1603,8 @@ html[data-theme="segment-shorts"] .ss-immersive-details {
     display: none;
   }
 
-  html[data-theme="segment-shorts"] .ss-controls {
+  html[data-theme="segment-shorts"] .ss-hero .ss-controls,
+  html[data-theme="segment-shorts"] .ss-hero.ss-dock-is-hidden .ss-controls {
     position: static;
     inset: auto;
     justify-content: flex-start;
@@ -1517,17 +1613,30 @@ html[data-theme="segment-shorts"] .ss-immersive-details {
     background: rgba(24, 24, 26, 0.72);
     backdrop-filter: blur(30px) saturate(180%);
     -webkit-backdrop-filter: blur(30px) saturate(180%);
+    opacity: 1;
     pointer-events: auto;
+    transition: none;
   }
 
   html[data-theme="segment-shorts"] .ss-controls .ss-btn {
     min-height: 44px;
-    padding: 0 14px;
+    padding: 0 16px;
     font-size: 13px;
     background: rgba(255, 255, 255, 0.12);
     color: rgba(255, 255, 255, 0.88);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
+  }
+
+  html[data-theme="segment-shorts"] .ss-immersive-modal .ss-control-pill {
+    height: auto;
+    min-height: 44px;
+    padding: 3px;
+  }
+
+  html[data-theme="segment-shorts"] .ss-immersive-modal .ss-control-btn {
+    min-height: 40px;
+    padding: 0 12px;
   }
 
   html[data-theme="segment-shorts"] .ss-details,
@@ -1573,13 +1682,15 @@ html[data-theme="segment-shorts"] .ss-immersive-details {
   html[data-theme="segment-shorts"] .ss-dock.ss-dock-hidden {
     position: static;
     inset: auto;
-    margin-top: 24px;
+    margin-top: 18px;
+    margin-bottom: 24px;
     opacity: 1;
     pointer-events: auto;
     transition: none;
   }
 
   html[data-theme="segment-shorts"] .ss-dock-sheet {
+    border-radius: 0;
     background: transparent;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
@@ -1587,6 +1698,13 @@ html[data-theme="segment-shorts"] .ss-immersive-details {
 
   html[data-theme="segment-shorts"] .ss-dock-inner {
     padding: 0;
+  }
+
+  html[data-theme="segment-shorts"] .ss-rail-viewport {
+    padding-top: 8px;
+    padding-bottom: 16px;
+    margin-top: -8px;
+    margin-bottom: -16px;
   }
 
   html[data-theme="segment-shorts"] .ss-dock-nav .ss-btn-sm {

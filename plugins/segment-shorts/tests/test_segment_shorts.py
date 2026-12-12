@@ -31,7 +31,7 @@ class SegmentShortsPluginTest(unittest.TestCase):
         plugin = manifest["plugin"]
         theme = manifest["theme"]
         self.assertEqual(plugin["id"], "segment-shorts")
-        self.assertEqual(plugin["version"], "0.2.1")
+        self.assertEqual(plugin["version"], "0.2.2")
         self.assertEqual(manifest["requires"]["ui.theme"], "^1.3")
         self.assertEqual(theme["layout"], "panel")
         self.assertTrue(theme["glass"])
@@ -64,6 +64,8 @@ class SegmentShortsPluginTest(unittest.TestCase):
         self.assertIn("/api/v1/reels/clips/policy", source)
         self.assertIn("/api/v1/playback/marks", source)
         self.assertIn("ss-detail-cta", source)
+        self.assertIn("ss-control-pill", source)
+        self.assertIn("ss-controls--mobile-fs", source)
         self.assertIn("/item/", source)
         self.assertIn("/new", source)
         self.assertNotIn("/play/", source)
@@ -119,6 +121,11 @@ class SegmentShortsPluginTest(unittest.TestCase):
             "--page-inset: 2.5rem;",
             "--text-title: 22px;",
             "--text-title-lg: 28px;",
+            ".ss-control-pill",
+            "height: 38px;",
+            "gap: 2px;",
+            "margin-bottom: 40px;",
+            "padding-bottom: 40px;",
         ):
             self.assertIn(host_part, css)
         # Ensure zero neon purple glow or hard white border remains.
