@@ -1,5 +1,15 @@
 # 更新日志
 
+## 0.2.1
+
+- 全站 Apple TV 视觉生效性审计与深度补齐（严格作用域隔离于 `html[data-theme="segment-shorts"]`，零宿主源码修改）：
+  - **修复桌面端侧边栏「新会话」打不开的问题**：因主题同时使用 `layout = "panel"` 与 `slots.libraryHero`，宿主侧栏「新会话」指向 `/` 后会被 `app/(app)/page.tsx` 重定向回 `/library`。在主题激活期间于捕获阶段将桌面侧栏「新会话」桥接至宿主通用路由 `/new`（切回其他主题后自动失效）；
+  - **修复搜索浮层（Portal）与 AI 对话输入框的硬白方框缺陷**：全局 `:focus-visible` 改为仅作用于交互控件（`button` / `a` / `[role="tab"]` 等），显式移除 `input` / `textarea` / `[contenteditable]` 的矩形外描边；同时为桌面 Spotlight 浮层升级 `660px` 宽 `22px` 圆角磨砂面板（`blur(40px) saturate(180%)`），并将手机端全屏搜索页圆角清零避免裁切边角；
+  - **显著拉开与默认银玻璃的视觉辨识度**：
+    - 启用宿主契约全套字号阶梯（桌面 `--text-title: 17px → 22px`、`--text-title-lg: 19px → 28px`、`--text-ui: 13px → 14px`）与大留白（`--page-inset: 1.5rem → 2.5rem`、`--content-inset: 3rem → 3.75rem`）；
+    - 隐藏侧栏 WebGL Canvas 底层着色，让纯 CSS 磨砂黑侧栏（`22px` 圆角 + `blur(40px) saturate(180%)`）真正生效，并将导航项与页签全面胶囊化（`999px` 圆角，激活项改为 Apple TV 标志性纯白黑字实心胶囊）；
+    - 补齐此前未命中的 `/activity` 与 `/settings` 边框卡片、`/play/[id]` 播放器 `.player-glass` 与顶部圆钮、`PosterCard` 常态 `brightness(0.92)` 到悬停 `brightness(1.04) + translateY(-3px) scale(1.02) + 白色微光晕`、输入框、弹窗/下拉菜单磨砂层及全局 5px 极简悬浮滚动条。
+
 ## 0.2.0
 
 - 将 `segment-shorts` 扩展为**全站 Apple TV / tvOS 设计语言主题**（全部规则严格收敛于 `html[data-theme="segment-shorts"]` 作用域，零宿主修改）：

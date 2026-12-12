@@ -31,7 +31,7 @@ class SegmentShortsPluginTest(unittest.TestCase):
         plugin = manifest["plugin"]
         theme = manifest["theme"]
         self.assertEqual(plugin["id"], "segment-shorts")
-        self.assertEqual(plugin["version"], "0.2.0")
+        self.assertEqual(plugin["version"], "0.2.1")
         self.assertEqual(manifest["requires"]["ui.theme"], "^1.3")
         self.assertEqual(theme["layout"], "panel")
         self.assertTrue(theme["glass"])
@@ -65,6 +65,7 @@ class SegmentShortsPluginTest(unittest.TestCase):
         self.assertIn("/api/v1/playback/marks", source)
         self.assertIn("ss-detail-cta", source)
         self.assertIn("/item/", source)
+        self.assertIn("/new", source)
         self.assertNotIn("/play/", source)
         self.assertNotIn("播放正片", source)
 
@@ -103,8 +104,22 @@ class SegmentShortsPluginTest(unittest.TestCase):
         self.assertIn("brightness(1)", css)
         self.assertIn("letter-spacing: -0.02em;", css)
         self.assertIn("outline: 2px solid rgba(255, 255, 255, 0.55);", css)
-        # Full-site host public part coverage assertions.
-        for host_part in (".panel--sidebar", ".btn-accent", ".btn-glass", ".menu-surface", ".modal-panel", ".css-glass"):
+        # Full-site host public part & 0.2.1 Apple TV coverage assertions.
+        for host_part in (
+            ".panel--sidebar",
+            ".panel--sidebar > .glass-panel__canvas",
+            ".btn-accent",
+            ".btn-glass",
+            ".menu-surface",
+            ".modal-panel",
+            ".css-glass",
+            ".search-palette-panel",
+            ".player-root",
+            "[contenteditable]:focus-visible",
+            "--page-inset: 2.5rem;",
+            "--text-title: 22px;",
+            "--text-title-lg: 28px;",
+        ):
             self.assertIn(host_part, css)
         # Ensure zero neon purple glow or hard white border remains.
         self.assertNotIn("139, 92, 246", css)

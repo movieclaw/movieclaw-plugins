@@ -2,7 +2,7 @@
 id = "segment-shorts"
 title = "Apple TV 沉浸主题"
 title_localized = { en = "Apple TV Theme & Segment Shorts" }
-version = "0.2.0"
+version = "0.2.1"
 description = "全站 Apple TV / tvOS 设计语言换肤，并在媒体库顶部嵌入预切片段沉浸式播放器与单行海报轨。"
 description_localized = { en = "Site-wide Apple TV / tvOS visual language with an immersive pre-cut clip hero player at the top of Library." }
 
