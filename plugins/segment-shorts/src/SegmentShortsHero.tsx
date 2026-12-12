@@ -771,7 +771,6 @@ export function SegmentShortsHero() {
   const clipSrc = current.play.clip_url ? resolveClipUrl(current.play.clip_url) : "";
   const posterArt = current.title.backdrop_url || current.cover_url || current.title.poster_url || "";
   const posterFallbackUrl = posterArt ? imageUrl(posterArt, { width: 1280 }) : "";
-  const playHref = `/play/${current.title.media_item_id}`;
   const detailHref = `/library/${current.title.library_id}/item/${current.title.media_item_id}`;
   const isFav = Boolean(current.title.favorite);
   const metaLine = buildMetaLine(current);
@@ -785,11 +784,12 @@ export function SegmentShortsHero() {
 
   const renderActionButtons = () => (
     <div className="ss-actions">
-      <a href={playHref} target="_top" className="ss-btn ss-btn-primary">
-        <PlayIcon className="ss-btn-icon" />
-        <span>播放正片</span>
-      </a>
-      <a href={detailHref} target="_top" className="ss-btn">
+      <a
+        href={detailHref}
+        target="_top"
+        className="ss-btn ss-btn-primary"
+        data-testid="ss-detail-cta"
+      >
         <InfoIcon className="ss-btn-icon" />
         <span>查看详情</span>
       </a>

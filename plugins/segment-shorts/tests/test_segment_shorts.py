@@ -31,7 +31,7 @@ class SegmentShortsPluginTest(unittest.TestCase):
         plugin = manifest["plugin"]
         theme = manifest["theme"]
         self.assertEqual(plugin["id"], "segment-shorts")
-        self.assertEqual(plugin["version"], "0.1.0")
+        self.assertEqual(plugin["version"], "0.1.1")
         self.assertEqual(manifest["requires"]["ui.theme"], "^1.3")
         self.assertEqual(theme["layout"], "panel")
         self.assertTrue(theme["glass"])
@@ -63,6 +63,10 @@ class SegmentShortsPluginTest(unittest.TestCase):
         self.assertIn("/api/v1/reels", source)
         self.assertIn("/api/v1/reels/clips/policy", source)
         self.assertIn("/api/v1/playback/marks", source)
+        self.assertIn("ss-detail-cta", source)
+        self.assertIn("/item/", source)
+        self.assertNotIn("/play/", source)
+        self.assertNotIn("播放正片", source)
 
     def test_theme_css_scope_and_visual_tokens(self) -> None:
         css_path = PLUGIN_DIR / "theme" / "theme.css"
@@ -181,7 +185,7 @@ assert.equal(captured.body.favorite, true);
         if not pack_script.is_file():
             self.skipTest("scripts/pack.py not present")
         with tempfile.TemporaryDirectory() as tmp:
-            out = Path(tmp) / "segment-shorts-0.1.0.mcplugin"
+            out = Path(tmp) / "segment-shorts-0.1.1.mcplugin"
             res = subprocess.run(
                 [sys.executable, str(pack_script), str(PLUGIN_DIR), "--output", str(out)],
                 capture_output=True,

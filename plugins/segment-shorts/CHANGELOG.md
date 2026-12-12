@@ -1,5 +1,9 @@
 # 更新日志
 
+## 0.1.1
+
+- 将原「播放正片」（跳 `/play/{media_item_id}`）与「查看详情」合并为单一主按钮「查看详情」，统一以 `target="_top"` 跳转至媒体库详情页 `/library/{library_id}/item/{media_item_id}`，消除重复入口并保持文案与行为一致。
+
 ## 0.1.0
 
 - 首次发布：基于 MovieClaw 主题插件 `slots.libraryHero` 扩展点，将宿主「片段预切」产出的 1080p MP4 片段以沉浸式播放器与单行海报轨嵌入媒体库首页（`/library`）顶部。

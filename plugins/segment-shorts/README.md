@@ -12,7 +12,7 @@
   - 桌面 hover 卡片圆角 16px、上浮 `-6px`、阴影 `0 22px 50px rgba(0,0,0,0.6)`、海报 `scale(1.06)`；
   - 手机端 16:9 不裁切播放舞台 + 显式「全屏观看」按钮（支持原生全屏与伪全屏兜底）。
 - **两级开关兼容**：自动探测 `GET /api/v1/reels/clips/policy`；老版本宿主返回 404 时按管理员单级开关优雅降级，新版本宿主按 `{allowed, preferred, effective}` 决策并提供成员开关快捷入口。
-- **快捷动作**：支持「播放正片」（`/play/{media_item_id}`）、「查看详情」（`/library/{library_id}/item/{media_item_id}`）与「收藏」（`POST /api/v1/playback/marks`）。
+- **快捷动作**：主按钮「查看详情」（`/library/{library_id}/item/{media_item_id}`）与「收藏」（`POST /api/v1/playback/marks`）。
 
 ## 已知边界（方案 2 主题插件机制）
 
