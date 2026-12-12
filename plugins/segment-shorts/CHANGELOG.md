@@ -1,5 +1,15 @@
 # 更新日志
 
+## 0.2.0
+
+- 将 `segment-shorts` 扩展为**全站 Apple TV / tvOS 设计语言主题**（全部规则严格收敛于 `html[data-theme="segment-shorts"]` 作用域，零宿主修改）：
+  - **全站语义变量重构**：纯黑画布 `#000000`、大面积磨砂表面（`blur(30px) saturate(180%)`）、SF Pro 字体栈与 `-0.02em` 标题字距、8pt 视觉节奏、Apple 系统状态色与中性白/灰信息色，同时经宿主 `PluginAppFrame` 自动下发 `--mc-*` 变量至 115 网盘、PT 岛等插件网页；
+  - **外壳与浮层**：侧边栏、主面板、下拉菜单 `.menu-surface`、弹窗 `.modal-panel`、提示条 `.toast-item` / `.tooltip-bubble`、设置分组卡 `.css-glass`、筛选弹层 `.solid-popover` / `.solid-card` 与移动顶栏 `.mobile-topbar` 全面升级为无硬边磨砂层；
+  - **按钮与控件**：全站主按钮 `.btn-accent` / `.media-cta` 统一纯白底黑字胶囊，次按钮 `.btn-glass` 统一磨砂白/12 胶囊，按压 `scale(0.97)`；导航激活态 `.nav-item[data-active="true"]` 去除金属渐变，`.ai-chip` 去除紫青流光，`.lg-button` 开关改 Apple 系统绿 `#30d158`，`.range-glass` 滑块改纯白苹果圆钮；
+  - **海报卡与排版**：去掉全站 `ring-white` 硬白描边，卡片圆角统一收敛至 `14px`–`16px`，悬停收敛为 `-3px` 轻柔上浮 + 白色亮晕 + 柔影，中文标题字重统一压至 `500–600` 避免粗体堆叠；
+  - **可访问性**：全站 `:focus-visible` 统一 2px 半透明白环（`rgba(255, 255, 255, 0.55)`），深色正文对比度远超 WCAG AA（≥ 4.5:1），手机端保留 ≥ 44px 触控热区与完整 `pointer-events`；
+  - **零回退**：完整保留 0.1.3 媒体库顶部预切片段 Hero 的全部已验收交互。
+
 ## 0.1.3
 
 - 按 Apple（tvOS / macOS）设计语言重构整套视觉：

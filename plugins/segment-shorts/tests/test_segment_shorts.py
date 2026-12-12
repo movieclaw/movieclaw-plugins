@@ -31,7 +31,7 @@ class SegmentShortsPluginTest(unittest.TestCase):
         plugin = manifest["plugin"]
         theme = manifest["theme"]
         self.assertEqual(plugin["id"], "segment-shorts")
-        self.assertEqual(plugin["version"], "0.1.3")
+        self.assertEqual(plugin["version"], "0.2.0")
         self.assertEqual(manifest["requires"]["ui.theme"], "^1.3")
         self.assertEqual(theme["layout"], "panel")
         self.assertTrue(theme["glass"])
@@ -92,7 +92,7 @@ class SegmentShortsPluginTest(unittest.TestCase):
                     f"Unscoped CSS selector found: {selector}",
                 )
 
-        # Visual baseline invariants (Apple design language + pure opacity idle fade).
+        # Visual baseline invariants (full-site Apple TV overlay + hero pure opacity idle fade).
         self.assertIn("cubic-bezier(0.32, 0.72, 0, 1)", css)
         self.assertIn("opacity 600ms var(--ss-ease)", css)
         self.assertIn("opacity 280ms var(--ss-ease)", css)
@@ -103,6 +103,9 @@ class SegmentShortsPluginTest(unittest.TestCase):
         self.assertIn("brightness(1)", css)
         self.assertIn("letter-spacing: -0.02em;", css)
         self.assertIn("outline: 2px solid rgba(255, 255, 255, 0.55);", css)
+        # Full-site host public part coverage assertions.
+        for host_part in (".panel--sidebar", ".btn-accent", ".btn-glass", ".menu-surface", ".modal-panel", ".css-glass"):
+            self.assertIn(host_part, css)
         # Ensure zero neon purple glow or hard white border remains.
         self.assertNotIn("139, 92, 246", css)
         self.assertNotIn("167, 139, 250", css)
@@ -193,7 +196,7 @@ assert.equal(captured.body.favorite, true);
         if not pack_script.is_file():
             self.skipTest("scripts/pack.py not present")
         with tempfile.TemporaryDirectory() as tmp:
-            out = Path(tmp) / "segment-shorts-0.1.3.mcplugin"
+            out = Path(tmp) / "segment-shorts-0.2.0.mcplugin"
             res = subprocess.run(
                 [sys.executable, str(pack_script), str(PLUGIN_DIR), "--output", str(out)],
                 capture_output=True,

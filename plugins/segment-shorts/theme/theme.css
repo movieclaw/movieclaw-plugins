@@ -1,18 +1,101 @@
-/* segment-shorts 0.1.3: Apple (tvOS / macOS) design language.
+/* segment-shorts 0.2.0: Full-site Apple TV / tvOS visual language theme.
  * Strictly scoped under html[data-theme="segment-shorts"].
- * Neutral black/white palette, frosted glass surfaces, 8pt grid, zero hard borders, zero neon glow.
+ * Part 1: Full-site tokens & host public part overlays (zero host source edits).
+ * Part 2: Library top pre-cut clip hero (.ss-*) preserving all 0.1.3 verified behaviors.
  */
 
+/* ============================================================================
+ * PART 1: FULL-SITE APPLE TV / TVOS TOKENS & HOST COMPONENT OVERLAYS
+ * ============================================================================ */
+
 html[data-theme="segment-shorts"] {
+  color-scheme: dark;
+
+  /* —— Surfaces: pure black canvas + frosted translucent dark layers —— */
   --bg: #000000;
+  --scrim-rgb: 0 0 0;
+  --backdrop-tint: rgba(0, 0, 0, 0.42);
+  --surface-raised: rgba(28, 28, 30, 0.78);
+  --surface-inset: rgba(255, 255, 255, 0.08);
+  --poster-placeholder: #141416;
+
+  /* —— Typography: SF Pro stack + Apple neutral contrast (WCAG AA+ >= 4.5:1) —— */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif;
+  --text: #ffffff;
+  --text-muted: rgba(255, 255, 255, 0.68);
+  --text-faint: rgba(255, 255, 255, 0.48);
+
+  /* —— Hairline borders (subtle, never harsh white frames) —— */
+  --line: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.16);
+
+  /* —— Neutral white/black accent & focus ring —— */
   --accent: #ffffff;
+  --accent-strong: rgba(255, 255, 255, 0.88);
+  --accent-2: rgba(255, 255, 255, 0.72);
+  --accent-soft: rgba(255, 255, 255, 0.14);
+  --accent-ring: rgba(255, 255, 255, 0.55);
+
+  /* —— Interactive row fills —— */
+  --glass-fill: rgba(255, 255, 255, 0.06);
+  --glass-fill-hover: rgba(255, 255, 255, 0.12);
+  --glass-fill-active: rgba(255, 255, 255, 0.18);
+  --glass-tint: rgba(24, 24, 26, 0.62);
+  --glass-backdrop: blur(30px) saturate(180%);
+
+  /* —— Apple HIG dark semantic status colors (WCAG AA compliant) —— */
+  --ok: #30d158;
+  --info: #64d2ff;
+  --warn: #ffd60a;
+  --danger: #ff6961;
+  --danger-solid: #d70015;
+  --danger-solid-hover: #e5192c;
+
+  /* —— Neutralize legacy blue-violet info tokens to Apple white/gray hierarchy —— */
+  --info-soft: #ffffff;
+  --info-text: #ffffff;
+  --info-text-2: rgba(255, 255, 255, 0.72);
+  --info-grad-a: #ffffff;
+  --info-grad-b: #e5e5ea;
+  --info-on-solid: #0a0a0c;
+  --info-legend: #ffffff;
+
+  /* —— Radii converged to Apple 12-16px scale —— */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --radius-xl: 14px;
+  --radius-2xl: 16px;
+  --radius-3xl: 18px;
+  --radius-4xl: 22px;
+
+  /* —— Apple deceleration easing —— */
+  --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-spring-soft: cubic-bezier(0.32, 0.72, 0, 1);
+
+  /* —— Pure black top fog & hero blend —— */
+  --page-fog: linear-gradient(
+    180deg,
+    rgba(0, 0, 0, 0.76) 0%,
+    rgba(0, 0, 0, 0.42) 52%,
+    rgba(0, 0, 0, 0) 100%
+  );
+  --hero-blend: linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 0.72) 0%,
+    rgba(0, 0, 0, 0.34) 44%,
+    transparent 76%
+  );
+
+  /* —— Segment Shorts Hero internal tokens —— */
   --ss-text: var(--mc-text, var(--text, #ffffff));
-  --ss-muted: var(--mc-text-muted, var(--text-muted, rgba(255, 255, 255, 0.6)));
+  --ss-muted: var(--mc-text-muted, var(--text-muted, rgba(255, 255, 255, 0.68)));
   --ss-surface: rgba(20, 20, 22, 0.56);
   --ss-frost: rgba(255, 255, 255, 0.12);
   --ss-frost-hover: rgba(255, 255, 255, 0.2);
-  --ss-danger: var(--mc-danger, var(--danger, #ff453a));
-  --ss-font: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", var(--mc-font, var(--font-sans, system-ui, sans-serif));
+  --ss-danger: var(--mc-danger, var(--danger, #ff6961));
+  --ss-font: var(--font-sans);
   --ss-ease: cubic-bezier(0.32, 0.72, 0, 1);
   --ss-gutter: 24px;
   --ss-radius-hero: 16px;
@@ -21,6 +104,347 @@ html[data-theme="segment-shorts"] {
   --ss-card-w: 152px;
   --ss-dock-h: 280px;
 }
+
+/* —— Base typography: keep CJK headings at crisp 500-600 weight, tight tracking —— */
+html[data-theme="segment-shorts"] body {
+  background-color: #000000;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+html[data-theme="segment-shorts"] h1,
+html[data-theme="segment-shorts"] h2,
+html[data-theme="segment-shorts"] h3 {
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+html[data-theme="segment-shorts"] h4,
+html[data-theme="segment-shorts"] h5 {
+  font-weight: 500;
+  letter-spacing: -0.015em;
+}
+
+/* —— Global Apple focus ring: 2px translucent white, never colored neon —— */
+html[data-theme="segment-shorts"] :focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.55);
+  outline-offset: 2px;
+}
+
+/* —— Strip harsh white borders on poster/library/genre cards across the site —— */
+html[data-theme="segment-shorts"] [class*="ring-white"] {
+  --tw-ring-color: transparent;
+}
+
+/* —— Host PosterCard hover & focus elevation: -3px lift + subtle tvOS white glow —— */
+@media (hover: hover) {
+  html[data-theme="segment-shorts"] .group\/card > div:first-child {
+    transition:
+      transform 380ms cubic-bezier(0.32, 0.72, 0, 1),
+      box-shadow 380ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  html[data-theme="segment-shorts"] .group\/card:hover > div:first-child {
+    transform: translateY(-3px);
+    box-shadow:
+      0 18px 38px rgba(0, 0, 0, 0.54),
+      0 0 22px rgba(255, 255, 255, 0.14);
+  }
+  html[data-theme="segment-shorts"] .group\/lib > a {
+    transition:
+      transform 380ms cubic-bezier(0.32, 0.72, 0, 1),
+      box-shadow 380ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  html[data-theme="segment-shorts"] .group\/lib:hover > a {
+    transform: translateY(-3px);
+    box-shadow:
+      0 18px 36px rgba(0, 0, 0, 0.52),
+      0 0 20px rgba(255, 255, 255, 0.12);
+  }
+}
+
+html[data-theme="segment-shorts"] .group\/card:focus-visible > div:first-child {
+  box-shadow:
+    0 18px 38px rgba(0, 0, 0, 0.54),
+    0 0 24px rgba(255, 255, 255, 0.18);
+}
+
+/* —— Shell panels: deep frosted macOS/tvOS glass —— */
+html[data-theme="segment-shorts"] .panel--sidebar {
+  background: rgba(16, 16, 18, 0.72);
+  backdrop-filter: blur(30px) saturate(180%);
+  -webkit-backdrop-filter: blur(30px) saturate(180%);
+}
+
+html[data-theme="segment-shorts"] .panel--main {
+  background: rgba(10, 10, 12, 0.62);
+  backdrop-filter: blur(30px) saturate(180%);
+  -webkit-backdrop-filter: blur(30px) saturate(180%);
+}
+
+html[data-theme="segment-shorts"] .panel--sidebar-flat {
+  background: #121214;
+  border-radius: 16px;
+  box-shadow: none;
+}
+
+html[data-theme="segment-shorts"] .page-solid {
+  background: #000000;
+}
+
+html[data-theme="segment-shorts"] .glass-panel__content::before {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+/* —— Sidebar navigation rows & active pill: clean neutral Apple frosted fill —— */
+html[data-theme="segment-shorts"] .glass-row {
+  border-radius: 12px;
+  border-color: transparent;
+  transition:
+    background-color 260ms cubic-bezier(0.32, 0.72, 0, 1),
+    color 260ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+html[data-theme="segment-shorts"] .nav-item[data-active="true"] {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: transparent;
+  color: #ffffff;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24);
+}
+
+html[data-theme="segment-shorts"] .icon-chip {
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: none;
+}
+
+html[data-theme="segment-shorts"] .nav-item[data-active="true"] .icon-chip {
+  background: #ffffff;
+  color: #0a0a0c;
+  box-shadow: none;
+}
+
+html[data-theme="segment-shorts"] .group-label {
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  color: rgba(255, 255, 255, 0.48);
+}
+
+/* —— Buttons: solid pure white primary pill + frosted white/12 secondary pill —— */
+html[data-theme="segment-shorts"] .btn-accent,
+html[data-theme="segment-shorts"] .media-cta {
+  background: #ffffff;
+  color: #0a0a0c;
+  font-weight: 600;
+  border-radius: 999px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
+  transition:
+    background-color 280ms cubic-bezier(0.32, 0.72, 0, 1),
+    transform 220ms cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 220ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+html[data-theme="segment-shorts"] .btn-accent:hover:not(:disabled),
+html[data-theme="segment-shorts"] .media-cta:hover:not(:disabled) {
+  filter: none;
+  background: rgba(255, 255, 255, 0.88);
+}
+
+html[data-theme="segment-shorts"] .btn-accent:active:not(:disabled),
+html[data-theme="segment-shorts"] .media-cta:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+html[data-theme="segment-shorts"] .btn-glass {
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.86);
+  box-shadow: none;
+  backdrop-filter: blur(30px) saturate(180%);
+  -webkit-backdrop-filter: blur(30px) saturate(180%);
+  transition:
+    background-color 280ms cubic-bezier(0.32, 0.72, 0, 1),
+    color 280ms cubic-bezier(0.32, 0.72, 0, 1),
+    transform 220ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+html[data-theme="segment-shorts"] .btn-glass:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+}
+
+html[data-theme="segment-shorts"] .btn-glass:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+html[data-theme="segment-shorts"] .page-nav-btn {
+  border: 0;
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  backdrop-filter: blur(30px) saturate(180%);
+  -webkit-backdrop-filter: blur(30px) saturate(180%);
+  transition:
+    background-color 260ms cubic-bezier(0.32, 0.72, 0, 1),
+    transform 220ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+html[data-theme="segment-shorts"] .page-nav-btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+html[data-theme="segment-shorts"] .page-nav-btn:active {
+  transform: scale(0.97);
+}
+
+/* —— Frosted floating surfaces: menus, modals, popovers, toasts, settings cards —— */
+html[data-theme="segment-shorts"] .surface-raised,
+html[data-theme="segment-shorts"] .menu-surface,
+html[data-theme="segment-shorts"] .solid-popover {
+  border: 0;
+  border-radius: 14px;
+  background: rgba(28, 28, 30, 0.84);
+  backdrop-filter: blur(30px) saturate(180%);
+  -webkit-backdrop-filter: blur(30px) saturate(180%);
+  box-shadow: 0 20px 54px rgba(0, 0, 0, 0.64);
+}
+
+html[data-theme="segment-shorts"] .modal-scrim,
+html[data-theme="segment-shorts"] .search-palette-overlay {
+  background: rgba(0, 0, 0, 0.62);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+html[data-theme="segment-shorts"] .modal-panel,
+html[data-theme="segment-shorts"] .search-palette-panel {
+  border: 0;
+  border-radius: 16px;
+  background: rgba(28, 28, 30, 0.88);
+  backdrop-filter: blur(30px) saturate(180%);
+  -webkit-backdrop-filter: blur(30px) saturate(180%);
+  box-shadow: 0 28px 72px rgba(0, 0, 0, 0.72);
+}
+
+html[data-theme="segment-shorts"] .toast-item,
+html[data-theme="segment-shorts"] .tooltip-bubble,
+html[data-theme="segment-shorts"] .notice-surface {
+  border: 0;
+  border-radius: 14px;
+  background: rgba(28, 28, 30, 0.86);
+  backdrop-filter: blur(30px) saturate(180%);
+  -webkit-backdrop-filter: blur(30px) saturate(180%);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.56);
+}
+
+html[data-theme="segment-shorts"] .css-glass,
+html[data-theme="segment-shorts"] .solid-card,
+html[data-theme="segment-shorts"] .sub-hero-card {
+  border: 0;
+  border-radius: 16px;
+  background: rgba(28, 28, 30, 0.62);
+  backdrop-filter: blur(30px) saturate(180%);
+  -webkit-backdrop-filter: blur(30px) saturate(180%);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.32);
+}
+
+html[data-theme="segment-shorts"] .sub-hero-tint {
+  opacity: 0.45;
+}
+
+/* —— Settings controls, tabs, badges, genre tiles, detail page —— */
+html[data-theme="segment-shorts"] .settings-tab {
+  border-radius: 999px;
+  transition: background-color 260ms cubic-bezier(0.32, 0.72, 0, 1), color 260ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+html[data-theme="segment-shorts"] .text-sheen {
+  background: none;
+  color: #ffffff;
+}
+
+html[data-theme="segment-shorts"] div.settings-panel-head {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+html[data-theme="segment-shorts"] .ai-chip {
+  background: rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.9);
+  font-weight: 500;
+  box-shadow: none;
+}
+
+html[data-theme="segment-shorts"] .ai-chip::after {
+  content: none;
+}
+
+html[data-theme="segment-shorts"] .brand-badge {
+  background: #ffffff;
+  color: #0a0a0c;
+  box-shadow: none;
+}
+
+html[data-theme="segment-shorts"] .ribbon-owned {
+  background-image: linear-gradient(90deg, rgba(48, 209, 88, 0.9), rgba(40, 190, 80, 0.9));
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+html[data-theme="segment-shorts"] .genre-tile {
+  border-radius: 14px;
+  transition: transform 380ms cubic-bezier(0.32, 0.72, 0, 1), box-shadow 380ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+html[data-theme="segment-shorts"] .genre-tile-sheen {
+  box-shadow: none;
+}
+
+@media (hover: hover) {
+  html[data-theme="segment-shorts"] .genre-tile:hover {
+    transform: translateY(-3px);
+    box-shadow: 0 16px 34px rgba(0, 0, 0, 0.5), 0 0 20px rgba(255, 255, 255, 0.12);
+  }
+}
+
+html[data-theme="segment-shorts"] .lg-button.is-checked .lg-button__switch {
+  background: #30d158;
+}
+
+html[data-theme="segment-shorts"] .range-glass::-webkit-slider-thumb {
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+html[data-theme="segment-shorts"] .range-glass::-moz-range-thumb {
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+html[data-theme="segment-shorts"] .detail-ambient {
+  scrollbar-color: rgba(255, 255, 255, 0.2) #000000;
+}
+
+html[data-theme="segment-shorts"] .detail-ambient::-webkit-scrollbar-track {
+  background: #000000;
+}
+
+html[data-theme="segment-shorts"] .mobile-topbar {
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.78) 0%, rgba(0, 0, 0, 0.32) 68%, transparent 100%);
+}
+
+html[data-theme="segment-shorts"] select option,
+html[data-theme="segment-shorts"] select optgroup {
+  background-color: #1c1c1e;
+  color: #ffffff;
+}
+
+html[data-theme="segment-shorts"] .markdown a {
+  color: #ffffff;
+  text-decoration-color: rgba(255, 255, 255, 0.42);
+}
+
+/* ============================================================================
+ * PART 2: SEGMENT-SHORTS LIBRARY HERO (APPLE TV / TVOS, ZERO REGRESSION)
+ * ============================================================================ */
 
 /* Desktop immersive hero embedded at top of /library scroll container (scrolls away naturally). */
 html[data-theme="segment-shorts"] .ss-hero {
@@ -47,7 +471,7 @@ html[data-theme="segment-shorts"] .ss-loading-inner {
   align-items: center;
   gap: 8px;
   font-size: 14px;
-  color: rgba(255, 255, 255, 0.6);
+  color: rgba(255, 255, 255, 0.68);
 }
 
 html[data-theme="segment-shorts"] .ss-loader {
@@ -65,7 +489,7 @@ html[data-theme="segment-shorts"] .ss-banner {
   justify-content: space-between;
   gap: 16px;
   border-radius: var(--ss-radius-hero);
-  background: rgba(28, 28, 30, 0.64);
+  background: rgba(28, 28, 30, 0.72);
   backdrop-filter: blur(30px) saturate(180%);
   -webkit-backdrop-filter: blur(30px) saturate(180%);
   color: #fff;
@@ -88,7 +512,7 @@ html[data-theme="segment-shorts"] .ss-banner-body strong {
 html[data-theme="segment-shorts"] .ss-banner-body p {
   margin: 0;
   font-size: 13px;
-  color: rgba(255, 255, 255, 0.6);
+  color: rgba(255, 255, 255, 0.68);
 }
 
 /* Zero-displacement video stage */
@@ -151,7 +575,7 @@ html[data-theme="segment-shorts"] .ss-btn {
   border: 0;
   border-radius: 999px;
   background: var(--ss-frost);
-  color: rgba(255, 255, 255, 0.78);
+  color: rgba(255, 255, 255, 0.82);
   font: 500 13px/1 var(--ss-font);
   letter-spacing: -0.01em;
   text-decoration: none;
@@ -199,7 +623,7 @@ html[data-theme="segment-shorts"] .ss-actions .ss-btn:not(.ss-btn-primary) {
   min-height: 44px;
   padding: 0 20px;
   font-size: 14px;
-  color: rgba(255, 255, 255, 0.85);
+  color: rgba(255, 255, 255, 0.86);
 }
 
 html[data-theme="segment-shorts"] .ss-btn-fav-active {
@@ -235,7 +659,7 @@ html[data-theme="segment-shorts"] .ss-btn-icon {
   stroke-linejoin: round;
 }
 
-/* Title & action area above poster rail (generous 24px-32px Apple breathing room, pure opacity fade) */
+/* Title & action area above poster rail (pure opacity fade) */
 html[data-theme="segment-shorts"] .ss-details {
   position: absolute;
   z-index: 2;
@@ -287,7 +711,7 @@ html[data-theme="segment-shorts"] .ss-meta {
   font-size: 13px;
   font-weight: 400;
   letter-spacing: -0.01em;
-  color: rgba(255, 255, 255, 0.6);
+  color: rgba(255, 255, 255, 0.68);
 }
 
 html[data-theme="segment-shorts"] .ss-summary {
@@ -296,7 +720,7 @@ html[data-theme="segment-shorts"] .ss-summary {
   font-size: 14px;
   font-weight: 400;
   line-height: 1.5;
-  color: rgba(255, 255, 255, 0.72);
+  color: rgba(255, 255, 255, 0.78);
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -370,7 +794,7 @@ html[data-theme="segment-shorts"] .ss-dock-title p {
   margin: 0;
   font-size: 12px;
   font-weight: 400;
-  color: rgba(255, 255, 255, 0.6);
+  color: rgba(255, 255, 255, 0.64);
 }
 
 html[data-theme="segment-shorts"] .ss-dock-nav {
@@ -429,7 +853,6 @@ html[data-theme="segment-shorts"] .ss-card.ss-selected {
   box-shadow: 0 12px 28px rgba(0, 0, 0, 0.42);
 }
 
-/* Subtle 3px white dot marking the active card — zero outline, zero glow */
 html[data-theme="segment-shorts"] .ss-card.ss-selected::after {
   content: "";
   position: absolute;
@@ -442,7 +865,6 @@ html[data-theme="segment-shorts"] .ss-card.ss-selected::after {
   pointer-events: none;
 }
 
-/* Apple-style keyboard focus ring: 2px translucent white, only on :focus-visible */
 html[data-theme="segment-shorts"] .ss-card:focus-visible {
   outline: 2px solid rgba(255, 255, 255, 0.55);
   outline-offset: 2px;
@@ -476,7 +898,7 @@ html[data-theme="segment-shorts"] .ss-poster-fallback {
   padding: 8px;
   text-align: center;
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.6);
+  color: rgba(255, 255, 255, 0.64);
 }
 
 html[data-theme="segment-shorts"] .ss-clip-badge {
@@ -519,7 +941,7 @@ html[data-theme="segment-shorts"] .ss-poster-hover-overlay {
   z-index: 1;
   padding: 24px 8px 8px;
   background: linear-gradient(to top, rgba(0, 0, 0, 0.82), rgba(0, 0, 0, 0.42), transparent);
-  color: rgba(255, 255, 255, 0.88);
+  color: rgba(255, 255, 255, 0.9);
   font-size: 11px;
   line-height: 1.38;
   transform: translateY(8px);
@@ -547,7 +969,7 @@ html[data-theme="segment-shorts"] .ss-card-info h3 {
   font-size: 13px;
   font-weight: 600;
   letter-spacing: -0.02em;
-  color: rgba(255, 255, 255, 0.82);
+  color: rgba(255, 255, 255, 0.86);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -563,7 +985,7 @@ html[data-theme="segment-shorts"] .ss-card-meta {
   padding-right: 12px;
   font-size: 11px;
   font-weight: 400;
-  color: rgba(255, 255, 255, 0.6);
+  color: rgba(255, 255, 255, 0.64);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -574,13 +996,12 @@ html[data-theme="segment-shorts"] .ss-load-more-card {
   border: 0;
   border-radius: var(--ss-radius-card);
   background: rgba(255, 255, 255, 0.08);
-  color: rgba(255, 255, 255, 0.68);
+  color: rgba(255, 255, 255, 0.72);
   font: 500 13px/1.3 var(--ss-font);
   cursor: pointer;
   transition: background-color 320ms var(--ss-ease), color 320ms var(--ss-ease);
 }
 
-/* Frosted toast notice inside hero */
 html[data-theme="segment-shorts"] .ss-notice {
   position: absolute;
   z-index: 6;
@@ -589,7 +1010,7 @@ html[data-theme="segment-shorts"] .ss-notice {
   margin: 0;
   padding: 8px 16px;
   border-radius: 999px;
-  background: rgba(28, 28, 30, 0.72);
+  background: rgba(28, 28, 30, 0.78);
   color: #ffffff;
   font-size: 13px;
   backdrop-filter: blur(30px) saturate(180%);
@@ -646,8 +1067,8 @@ html[data-theme="segment-shorts"] .ss-fs-hint {
   max-width: calc(100% - 32px);
   padding: 8px 16px;
   border-radius: 999px;
-  background: rgba(28, 28, 30, 0.72);
-  color: rgba(255, 255, 255, 0.9);
+  background: rgba(28, 28, 30, 0.78);
+  color: rgba(255, 255, 255, 0.92);
   font-size: 12px;
   white-space: nowrap;
   backdrop-filter: blur(30px) saturate(180%);
@@ -660,20 +1081,20 @@ html[data-theme="segment-shorts"] .ss-immersive-details {
   z-index: 3;
   inset: auto 0 0;
   padding: 24px 24px max(24px, var(--safe-bottom, 0px));
-  background: linear-gradient(transparent, rgba(0, 0, 0, 0.7) 40%, rgba(0, 0, 0, 0.88));
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.72) 40%, rgba(0, 0, 0, 0.9));
 }
 
-/* Desktop hover: restrained 3px lift, whisper-soft shadow, Apple deceleration curve */
+/* Desktop hover: restrained 3px lift, soft shadow + white glow, Apple deceleration curve */
 @media (hover: hover) {
   html[data-theme="segment-shorts"] .ss-card:hover {
     transform: translateY(-3px);
     background: rgba(255, 255, 255, 0.11);
-    box-shadow: 0 14px 32px rgba(0, 0, 0, 0.36);
+    box-shadow: 0 14px 32px rgba(0, 0, 0, 0.36), 0 0 20px rgba(255, 255, 255, 0.1);
   }
   html[data-theme="segment-shorts"] .ss-card.ss-selected:hover {
     transform: translateY(-3px);
     background: rgba(255, 255, 255, 0.14);
-    box-shadow: 0 16px 36px rgba(0, 0, 0, 0.44);
+    box-shadow: 0 16px 36px rgba(0, 0, 0, 0.44), 0 0 22px rgba(255, 255, 255, 0.12);
   }
   html[data-theme="segment-shorts"] .ss-card:hover .ss-poster img {
     transform: scale(1.03);
@@ -701,12 +1122,17 @@ html[data-theme="segment-shorts"] .ss-immersive-details {
   }
 }
 
-/* Mobile layout (< 768px): 16:9 uncropped stage + frosted controls & info + single-row rail */
+/* Mobile layout (< 768px): preserve >= 44px touch targets, 16:9 uncropped stage */
 @media (max-width: 767px) {
   html[data-theme="segment-shorts"] {
     --ss-gutter: 16px;
     --ss-card-w: 120px;
     --ss-rail-gap: 12px;
+  }
+
+  html[data-theme="segment-shorts"] .page-nav-btn {
+    min-width: 44px;
+    min-height: 44px;
   }
 
   html[data-theme="segment-shorts"] .ss-hero {
@@ -745,18 +1171,18 @@ html[data-theme="segment-shorts"] .ss-immersive-details {
     justify-content: flex-start;
     gap: 8px;
     padding: 12px 16px 0;
-    background: rgba(24, 24, 26, 0.68);
+    background: rgba(24, 24, 26, 0.72);
     backdrop-filter: blur(30px) saturate(180%);
     -webkit-backdrop-filter: blur(30px) saturate(180%);
     pointer-events: auto;
   }
 
   html[data-theme="segment-shorts"] .ss-controls .ss-btn {
-    min-height: 36px;
+    min-height: 44px;
     padding: 0 14px;
     font-size: 13px;
     background: rgba(255, 255, 255, 0.12);
-    color: rgba(255, 255, 255, 0.82);
+    color: rgba(255, 255, 255, 0.88);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
@@ -767,7 +1193,7 @@ html[data-theme="segment-shorts"] .ss-immersive-details {
     inset: auto;
     padding: 16px;
     border-radius: 0 0 16px 16px;
-    background: rgba(24, 24, 26, 0.68);
+    background: rgba(24, 24, 26, 0.72);
     backdrop-filter: blur(30px) saturate(180%);
     -webkit-backdrop-filter: blur(30px) saturate(180%);
     opacity: 1;
@@ -783,7 +1209,7 @@ html[data-theme="segment-shorts"] .ss-immersive-details {
   html[data-theme="segment-shorts"] .ss-meta,
   html[data-theme="segment-shorts"] .ss-summary {
     text-shadow: none;
-    color: rgba(255, 255, 255, 0.6);
+    color: rgba(255, 255, 255, 0.68);
     font-size: 13px;
   }
 
@@ -820,6 +1246,11 @@ html[data-theme="segment-shorts"] .ss-immersive-details {
     padding: 0;
   }
 
+  html[data-theme="segment-shorts"] .ss-dock-nav .ss-btn-sm {
+    min-height: 44px;
+    padding: 0 16px;
+  }
+
   html[data-theme="segment-shorts"] .ss-rail-nav {
     display: none;
   }
@@ -841,11 +1272,17 @@ html[data-theme="segment-shorts"] .ss-immersive-details {
   html[data-theme="segment-shorts"] .ss-card,
   html[data-theme="segment-shorts"] .ss-poster img,
   html[data-theme="segment-shorts"] .ss-poster-hover-overlay,
-  html[data-theme="segment-shorts"] .ss-btn {
+  html[data-theme="segment-shorts"] .ss-btn,
+  html[data-theme="segment-shorts"] .group\/card > div:first-child,
+  html[data-theme="segment-shorts"] .group\/lib > a,
+  html[data-theme="segment-shorts"] .genre-tile {
     transition: none;
   }
   html[data-theme="segment-shorts"] .ss-card:hover,
-  html[data-theme="segment-shorts"] .ss-card:hover .ss-poster img {
+  html[data-theme="segment-shorts"] .ss-card:hover .ss-poster img,
+  html[data-theme="segment-shorts"] .group\/card:hover > div:first-child,
+  html[data-theme="segment-shorts"] .group\/lib:hover > a,
+  html[data-theme="segment-shorts"] .genre-tile:hover {
     transform: none;
   }
 }
