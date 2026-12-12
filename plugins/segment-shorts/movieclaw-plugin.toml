@@ -1,0 +1,20 @@
+[plugin]
+id = "segment-shorts"
+title = "Apple TV 沉浸主题"
+title_localized = { en = "Apple TV Theme & Segment Shorts" }
+version = "0.2.2"
+description = "全站 Apple TV / tvOS 设计语言换肤，并在媒体库顶部嵌入预切片段沉浸式播放器与单行海报轨。"
+description_localized = { en = "Site-wide Apple TV / tvOS visual language with an immersive pre-cut clip hero player at the top of Library." }
+
+[requires]
+"ui.theme" = "^1.3"
+
+[theme]
+label = "Apple TV 沉浸"
+label_localized = { en = "Apple TV" }
+description = "纯黑深色 · 大面积磨砂 · 无框亮度聚焦 · 媒体库顶部预切片段沉浸首屏"
+description_localized = { en = "Pure black, frosted glass surfaces, borderless focus elevation, and pre-cut clip library hero" }
+preview = { bg = "#000000", accent = "#ffffff" }
+theme_color = "#000000"
+layout = "panel"
+glass = true
