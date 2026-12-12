@@ -2,7 +2,7 @@
 id = "segment-shorts"
 title = "片段沉浸首屏"
 title_localized = { en = "Segment Shorts Hero" }
-version = "0.1.2"
+version = "0.1.3"
 description = "把宿主预切好的精彩片段以沉浸式满屏播放器与单行海报轨嵌入媒体库顶部。"
 description_localized = { en = "Embed an immersive pre-cut clip hero player and single-row poster rail at the top of the library home." }
 
@@ -14,7 +14,7 @@ label = "片段沉浸"
 label_localized = { en = "Segment Shorts" }
 description = "银玻璃侧栏 · 媒体库顶部预切片段沉浸播放器与单行海报轨"
 description_localized = { en = "Silver glass shell with an immersive pre-cut clip hero player at the top of Library" }
-preview = { bg = "#0b0c10", accent = "#e2e8f0" }
-theme_color = "#0b0c10"
+preview = { bg = "#000000", accent = "#ffffff" }
+theme_color = "#000000"
 layout = "panel"
 glass = true

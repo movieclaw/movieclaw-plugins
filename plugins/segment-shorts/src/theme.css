@@ -1,25 +1,25 @@
-/* segment-shorts theme stylesheet: strictly scoped under html[data-theme="segment-shorts"]. */
+/* segment-shorts 0.1.3: Apple (tvOS / macOS) design language.
+ * Strictly scoped under html[data-theme="segment-shorts"].
+ * Neutral black/white palette, frosted glass surfaces, 8pt grid, zero hard borders, zero neon glow.
+ */
 
 html[data-theme="segment-shorts"] {
-  --bg: #0b0c10;
-  --accent: #e2e8f0;
-  --ss-text: var(--mc-text, var(--text, #f4f6fb));
-  --ss-muted: var(--mc-text-muted, var(--text-muted, rgba(255, 255, 255, 0.72)));
-  --ss-line: var(--mc-line, var(--line, rgba(255, 255, 255, 0.14)));
-  --ss-line-strong: var(--mc-line-strong, var(--line-strong, rgba(255, 255, 255, 0.28)));
-  --ss-accent: var(--mc-accent, var(--accent, #e2e8f0));
-  --ss-fill: var(--mc-glass-fill, var(--glass-fill, rgba(255, 255, 255, 0.08)));
-  --ss-hover: var(--mc-glass-fill-hover, var(--glass-fill-hover, rgba(255, 255, 255, 0.14)));
-  --ss-surface: var(--mc-surface-raised, var(--surface-raised, #14161c));
-  --ss-inset: var(--mc-surface-inset, var(--surface-inset, #0b0c10));
-  --ss-ok: var(--mc-ok, var(--ok, #34d399));
-  --ss-danger: var(--mc-danger, var(--danger, #f87171));
-  --ss-font: var(--mc-font, var(--font-sans, system-ui, -apple-system, sans-serif));
-  --ss-gutter: 1.5rem;
-  --ss-radius: 1rem;
-  --ss-rail-gap: 14px;
+  --bg: #000000;
+  --accent: #ffffff;
+  --ss-text: var(--mc-text, var(--text, #ffffff));
+  --ss-muted: var(--mc-text-muted, var(--text-muted, rgba(255, 255, 255, 0.6)));
+  --ss-surface: rgba(20, 20, 22, 0.56);
+  --ss-frost: rgba(255, 255, 255, 0.12);
+  --ss-frost-hover: rgba(255, 255, 255, 0.2);
+  --ss-danger: var(--mc-danger, var(--danger, #ff453a));
+  --ss-font: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", var(--mc-font, var(--font-sans, system-ui, sans-serif));
+  --ss-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --ss-gutter: 24px;
+  --ss-radius-hero: 16px;
+  --ss-radius-card: 14px;
+  --ss-rail-gap: 16px;
   --ss-card-w: 152px;
-  --ss-dock-h: 276px;
+  --ss-dock-h: 280px;
 }
 
 /* Desktop immersive hero embedded at top of /library scroll container (scrolls away naturally). */
@@ -27,27 +27,27 @@ html[data-theme="segment-shorts"] .ss-hero {
   position: relative;
   isolation: isolate;
   width: 100%;
-  height: clamp(580px, calc(100dvh - 36px), 900px);
+  height: clamp(580px, calc(100dvh - 32px), 900px);
   overflow: hidden;
-  border-radius: 1.25rem;
+  border-radius: var(--ss-radius-hero);
   background: #000;
   color: #fff;
   font-family: var(--ss-font);
-  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(255, 255, 255, 0.09);
+  -webkit-font-smoothing: antialiased;
 }
 
 html[data-theme="segment-shorts"] .ss-hero--loading {
   display: grid;
   place-items: center;
-  background: radial-gradient(120% 90% at 50% 0%, #171b24, #090b10);
+  background: #0a0a0c;
 }
 
 html[data-theme="segment-shorts"] .ss-loading-inner {
   display: flex;
   align-items: center;
-  gap: 0.625rem;
+  gap: 8px;
   font-size: 14px;
-  color: var(--ss-muted);
+  color: rgba(255, 255, 255, 0.6);
 }
 
 html[data-theme="segment-shorts"] .ss-loader {
@@ -55,40 +55,40 @@ html[data-theme="segment-shorts"] .ss-loader {
   height: 20px;
 }
 
-/* Compact banner for policy-disabled / preparing / error states */
+/* Compact frosted banner for policy-disabled / preparing / error states */
 html[data-theme="segment-shorts"] .ss-banner {
-  margin: 1rem var(--page-inset, 1.5rem) 0;
-  padding: 1rem 1.25rem;
+  margin: 16px var(--page-inset, 24px) 0;
+  padding: 16px 24px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem 1rem;
-  border-radius: var(--ss-radius);
-  border: 1px solid var(--ss-line);
-  background: color-mix(in srgb, var(--ss-surface) 88%, transparent);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  color: var(--ss-text);
+  gap: 16px;
+  border-radius: var(--ss-radius-hero);
+  background: rgba(28, 28, 30, 0.64);
+  backdrop-filter: blur(30px) saturate(180%);
+  -webkit-backdrop-filter: blur(30px) saturate(180%);
+  color: #fff;
   font-family: var(--ss-font);
 }
 
 html[data-theme="segment-shorts"] .ss-banner-body {
-  flex: 1 1 18rem;
+  flex: 1 1 280px;
   min-width: 0;
   display: grid;
-  gap: 0.25rem;
+  gap: 4px;
 }
 
 html[data-theme="segment-shorts"] .ss-banner-body strong {
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 600;
+  letter-spacing: -0.02em;
 }
 
 html[data-theme="segment-shorts"] .ss-banner-body p {
   margin: 0;
-  font-size: 12.5px;
-  color: var(--ss-muted);
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.6);
 }
 
 /* Zero-displacement video stage */
@@ -114,8 +114,8 @@ html[data-theme="segment-shorts"] .ss-stage video {
 }
 
 html[data-theme="segment-shorts"] .ss-stage-art {
-  opacity: 0.45;
-  filter: blur(18px) scale(1.06);
+  opacity: 0.35;
+  filter: blur(24px) scale(1.06);
 }
 
 html[data-theme="segment-shorts"] .ss-stage-vignette {
@@ -123,11 +123,11 @@ html[data-theme="segment-shorts"] .ss-stage-vignette {
   inset: 0;
   pointer-events: none;
   background:
-    linear-gradient(180deg, rgba(0, 0, 0, 0.36) 0%, transparent 24%, rgba(0, 0, 0, 0.32) 66%, rgba(11, 12, 16, 0.92) 100%),
-    linear-gradient(90deg, rgba(0, 0, 0, 0.48) 0%, transparent 45%);
+    linear-gradient(180deg, rgba(0, 0, 0, 0.28) 0%, transparent 22%, rgba(0, 0, 0, 0.18) 58%, rgba(0, 0, 0, 0.72) 100%),
+    linear-gradient(90deg, rgba(0, 0, 0, 0.38) 0%, transparent 48%);
 }
 
-/* Controls bar */
+/* Top-right controls bar (frosted pills, 8pt grid) */
 html[data-theme="segment-shorts"] .ss-controls {
   position: absolute;
   z-index: 4;
@@ -136,8 +136,8 @@ html[data-theme="segment-shorts"] .ss-controls {
   justify-content: flex-end;
   align-items: center;
   flex-wrap: wrap;
-  gap: 0.5rem;
-  padding: var(--ss-gutter);
+  gap: 8px;
+  padding: 24px;
   pointer-events: none;
 }
 
@@ -145,25 +145,27 @@ html[data-theme="segment-shorts"] .ss-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.375rem;
-  min-height: 2.25rem;
-  padding: 0.375rem 0.9rem;
-  border: 1px solid rgba(255, 255, 255, 0.28);
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 16px;
+  border: 0;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.54);
-  color: #fff;
-  font: 550 13px/1.3 var(--ss-font);
+  background: var(--ss-frost);
+  color: rgba(255, 255, 255, 0.78);
+  font: 500 13px/1 var(--ss-font);
+  letter-spacing: -0.01em;
   text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
   pointer-events: auto;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease, transform 120ms ease;
+  outline: none;
+  backdrop-filter: blur(30px) saturate(180%);
+  -webkit-backdrop-filter: blur(30px) saturate(180%);
+  transition: background-color 320ms var(--ss-ease), color 320ms var(--ss-ease), transform 240ms var(--ss-ease), opacity 240ms var(--ss-ease);
 }
 
 html[data-theme="segment-shorts"] .ss-btn:disabled {
-  opacity: 0.45;
+  opacity: 0.38;
   cursor: default;
 }
 
@@ -171,63 +173,79 @@ html[data-theme="segment-shorts"] .ss-btn:active:not(:disabled) {
   transform: scale(0.97);
 }
 
-html[data-theme="segment-shorts"] .ss-btn[data-hint="unmute"] {
-  border-color: var(--ss-accent);
-  background: rgba(226, 232, 240, 0.2);
+html[data-theme="segment-shorts"] .ss-btn:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.55);
+  outline-offset: 2px;
 }
 
+html[data-theme="segment-shorts"] .ss-btn[data-hint="unmute"] {
+  background: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+
+/* Apple primary CTA: solid pure white with crisp black label */
 html[data-theme="segment-shorts"] .ss-btn-primary {
-  border-color: transparent;
-  background: linear-gradient(145deg, #f6f8fc 0%, #ccd6e6 100%);
-  color: #121620;
-  font-weight: 650;
-  box-shadow: 0 6px 18px rgba(180, 198, 230, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.75);
+  min-height: 44px;
+  padding: 0 24px;
+  background: #ffffff;
+  color: #0a0a0c;
+  font-weight: 600;
+  font-size: 14px;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+html[data-theme="segment-shorts"] .ss-actions .ss-btn:not(.ss-btn-primary) {
+  min-height: 44px;
+  padding: 0 20px;
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.85);
 }
 
 html[data-theme="segment-shorts"] .ss-btn-fav-active {
-  border-color: rgba(251, 113, 133, 0.65);
-  background: rgba(251, 113, 133, 0.22);
-  color: #fecdd3;
+  background: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+}
+
+html[data-theme="segment-shorts"] .ss-btn-fav-active .ss-btn-icon {
+  color: #ff453a;
 }
 
 html[data-theme="segment-shorts"] .ss-btn-sm {
-  min-height: 2rem;
-  padding: 0.25rem 0.75rem;
+  min-height: 32px;
+  padding: 0 12px;
   font-size: 12px;
 }
 
 html[data-theme="segment-shorts"] .ss-btn-icon-only,
 html[data-theme="segment-shorts"] .ss-rail-nav {
-  min-width: 2.25rem;
+  min-width: 32px;
+  min-height: 32px;
   padding: 0;
 }
 
 html[data-theme="segment-shorts"] .ss-btn-icon {
-  width: 0.95rem;
-  height: 0.95rem;
+  width: 16px;
+  height: 16px;
   flex: none;
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.9;
+  stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
 
-/* Hero details above poster dock (pure opacity idle fade: 600ms out / 280ms in) */
+/* Title & action area above poster rail (generous 24px-32px Apple breathing room, pure opacity fade) */
 html[data-theme="segment-shorts"] .ss-details {
   position: absolute;
   z-index: 2;
   left: 0;
   right: 0;
   bottom: var(--ss-dock-h);
-  padding: 1.5rem var(--ss-gutter) 0.9rem;
-  background: linear-gradient(
-    transparent 0%,
-    color-mix(in srgb, var(--ss-inset) 38%, transparent) 58%,
-    color-mix(in srgb, var(--ss-inset) 56%, transparent) 100%
-  );
+  padding: 32px var(--ss-gutter) 24px;
+  background: linear-gradient(180deg, transparent 0%, rgba(0, 0, 0, 0.34) 100%);
   opacity: 1;
-  transition: opacity 280ms cubic-bezier(0.25, 0.1, 0.25, 1);
+  transition: opacity 280ms var(--ss-ease);
 }
 
 html[data-theme="segment-shorts"] .ss-hero.ss-dock-fading .ss-details {
@@ -237,7 +255,7 @@ html[data-theme="segment-shorts"] .ss-hero.ss-dock-fading .ss-details {
 html[data-theme="segment-shorts"] .ss-hero.ss-dock-is-hidden .ss-details {
   opacity: 0;
   pointer-events: none;
-  transition: opacity 600ms cubic-bezier(0.25, 0.1, 0.25, 1);
+  transition: opacity 600ms var(--ss-ease);
 }
 
 html[data-theme="segment-shorts"] .ss-heading-row {
@@ -245,39 +263,40 @@ html[data-theme="segment-shorts"] .ss-heading-row {
   flex-wrap: wrap;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 0.75rem 1.25rem;
+  gap: 16px 24px;
 }
 
 html[data-theme="segment-shorts"] .ss-heading-copy {
-  flex: 1 1 20rem;
+  flex: 1 1 320px;
   min-width: 0;
 }
 
 html[data-theme="segment-shorts"] .ss-hero h1,
 html[data-theme="segment-shorts"] .ss-immersive-modal h1 {
   margin: 0;
-  font-size: clamp(1.375rem, 2.8vw, 2.35rem);
-  font-weight: 700;
-  line-height: 1.22;
+  font-size: clamp(24px, 2.8vw, 38px);
+  font-weight: 600;
+  line-height: 1.16;
   letter-spacing: -0.02em;
-  color: #fff;
-  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.65);
+  color: #ffffff;
+  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.45);
 }
 
 html[data-theme="segment-shorts"] .ss-meta {
-  margin: 0.3rem 0 0;
+  margin: 8px 0 0;
   font-size: 13px;
-  color: rgba(255, 255, 255, 0.88);
-  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.6);
+  font-weight: 400;
+  letter-spacing: -0.01em;
+  color: rgba(255, 255, 255, 0.6);
 }
 
 html[data-theme="segment-shorts"] .ss-summary {
-  margin: 0.45rem 0 0;
-  max-width: 68ch;
-  font-size: 13px;
+  margin: 8px 0 0;
+  max-width: 60ch;
+  font-size: 14px;
+  font-weight: 400;
   line-height: 1.5;
-  color: rgba(255, 255, 255, 0.86);
-  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.6);
+  color: rgba(255, 255, 255, 0.72);
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -288,10 +307,10 @@ html[data-theme="segment-shorts"] .ss-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
+  gap: 12px;
 }
 
-/* Single-row horizontal poster dock (pure opacity idle fade: 600ms out / 280ms in, zero displacement) */
+/* Single-row horizontal poster dock with large macOS/tvOS frosted backdrop (pure opacity fade, zero displacement) */
 html[data-theme="segment-shorts"] .ss-dock {
   position: absolute;
   left: 0;
@@ -300,7 +319,7 @@ html[data-theme="segment-shorts"] .ss-dock {
   z-index: 3;
   width: 100%;
   opacity: 1;
-  transition: opacity 280ms cubic-bezier(0.25, 0.1, 0.25, 1);
+  transition: opacity 280ms var(--ss-ease);
 }
 
 html[data-theme="segment-shorts"] .ss-dock.ss-dock-fading {
@@ -310,65 +329,64 @@ html[data-theme="segment-shorts"] .ss-dock.ss-dock-fading {
 html[data-theme="segment-shorts"] .ss-dock.ss-dock-hidden {
   opacity: 0;
   pointer-events: none;
-  transition: opacity 600ms cubic-bezier(0.25, 0.1, 0.25, 1);
+  transition: opacity 600ms var(--ss-ease);
 }
 
 html[data-theme="segment-shorts"] .ss-dock-sheet {
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--ss-inset) 56%, transparent) 0%,
-    color-mix(in srgb, var(--ss-inset) 84%, transparent) 3.25rem,
-    color-mix(in srgb, var(--ss-inset) 95%, transparent) 100%
-  );
+  background: rgba(16, 16, 18, 0.52);
+  backdrop-filter: blur(30px) saturate(180%);
+  -webkit-backdrop-filter: blur(30px) saturate(180%);
 }
 
 html[data-theme="segment-shorts"] .ss-dock-inner {
-  padding: 0.65rem var(--ss-gutter) 1rem;
+  padding: 16px var(--ss-gutter) 20px;
 }
 
 html[data-theme="segment-shorts"] .ss-dock-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem 1rem;
-  margin-bottom: 0.6rem;
+  gap: 16px;
+  margin-bottom: 16px;
 }
 
 html[data-theme="segment-shorts"] .ss-dock-title {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 0.35rem 0.75rem;
+  gap: 4px 12px;
   min-width: 0;
 }
 
 html[data-theme="segment-shorts"] .ss-dock-title h2 {
   margin: 0;
   font-size: 16px;
-  font-weight: 650;
-  color: #fff;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: #ffffff;
 }
 
 html[data-theme="segment-shorts"] .ss-dock-title p {
   margin: 0;
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.68);
+  font-weight: 400;
+  color: rgba(255, 255, 255, 0.6);
 }
 
 html[data-theme="segment-shorts"] .ss-dock-nav {
   display: flex;
   align-items: center;
-  gap: 0.45rem;
+  gap: 8px;
   flex: none;
 }
 
 html[data-theme="segment-shorts"] .ss-rail-viewport {
   overflow-x: auto;
   overflow-y: hidden;
-  padding-top: 10px;
-  padding-bottom: 18px;
-  margin-top: -10px;
-  margin-bottom: -18px;
+  padding-top: 8px;
+  padding-bottom: 16px;
+  margin-top: -8px;
+  margin-bottom: -16px;
   scroll-snap-type: x proximity;
   overscroll-behavior-x: contain;
   -webkit-overflow-scrolling: touch;
@@ -387,7 +405,7 @@ html[data-theme="segment-shorts"] .ss-rail-track {
   gap: var(--ss-rail-gap);
 }
 
-/* Poster cards: align hover & selected tokens with host PosterCard (soft rim + subtle active bar, no hard white frame). */
+/* Apple-style poster cards: zero borders, selection purely via brightness + soft shadow + 3px dot */
 html[data-theme="segment-shorts"] .ss-card {
   position: relative;
   flex: 0 0 var(--ss-card-w);
@@ -397,38 +415,36 @@ html[data-theme="segment-shorts"] .ss-card {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border-radius: 16px;
-  background: color-mix(in srgb, var(--ss-surface) 94%, transparent);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  border: 0;
+  border-radius: var(--ss-radius-card);
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
   cursor: pointer;
   outline: none;
-  transition: transform 300ms ease-out, box-shadow 300ms ease-out, background-color 300ms ease-out;
+  transition: transform 400ms var(--ss-ease), box-shadow 400ms var(--ss-ease), background-color 400ms var(--ss-ease);
 }
 
 html[data-theme="segment-shorts"] .ss-card.ss-selected {
-  background: color-mix(in srgb, var(--ss-surface) 98%, rgba(167, 139, 250, 0.08));
-  box-shadow:
-    0 14px 34px rgba(0, 0, 0, 0.55),
-    0 0 22px rgba(139, 92, 246, 0.16),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.11);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.42);
 }
 
+/* Subtle 3px white dot marking the active card — zero outline, zero glow */
 html[data-theme="segment-shorts"] .ss-card.ss-selected::after {
   content: "";
   position: absolute;
-  left: 50%;
-  bottom: 0;
-  transform: translateX(-50%);
-  width: 38%;
-  height: 2.5px;
+  right: 10px;
+  bottom: 12px;
+  width: 3px;
+  height: 3px;
   border-radius: 999px;
-  background: linear-gradient(90deg, rgba(167, 139, 250, 0.72), rgba(255, 255, 255, 0.92), rgba(167, 139, 250, 0.72));
-  box-shadow: 0 0 10px rgba(167, 139, 250, 0.55);
+  background: rgba(255, 255, 255, 0.92);
   pointer-events: none;
 }
 
+/* Apple-style keyboard focus ring: 2px translucent white, only on :focus-visible */
 html[data-theme="segment-shorts"] .ss-card:focus-visible {
-  outline: 2px solid var(--accent-ring, rgba(167, 139, 250, 0.65));
+  outline: 2px solid rgba(255, 255, 255, 0.55);
   outline-offset: 2px;
 }
 
@@ -439,7 +455,7 @@ html[data-theme="segment-shorts"] .ss-poster {
   place-items: center;
   aspect-ratio: 3 / 4;
   overflow: hidden;
-  background: var(--ss-inset);
+  background: #141416;
 }
 
 html[data-theme="segment-shorts"] .ss-poster img {
@@ -448,46 +464,48 @@ html[data-theme="segment-shorts"] .ss-poster img {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  filter: brightness(0.92);
-  transition: transform 500ms ease-out, filter 300ms ease-out;
+  filter: brightness(0.78);
+  transition: transform 480ms var(--ss-ease), filter 380ms var(--ss-ease);
 }
 
 html[data-theme="segment-shorts"] .ss-card.ss-selected .ss-poster img {
-  filter: brightness(1.04) saturate(1.06);
+  filter: brightness(1);
 }
 
 html[data-theme="segment-shorts"] .ss-poster-fallback {
-  padding: 0.5rem;
+  padding: 8px;
   text-align: center;
   font-size: 12px;
-  color: var(--ss-muted);
+  color: rgba(255, 255, 255, 0.6);
 }
 
 html[data-theme="segment-shorts"] .ss-clip-badge {
   position: absolute;
   z-index: 2;
-  right: 0.45rem;
-  top: 0.45rem;
-  padding: 0.15rem 0.45rem;
-  border-radius: 0.375rem;
-  background: rgba(0, 0, 0, 0.72);
-  color: #fff;
+  right: 8px;
+  top: 8px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.56);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: rgba(255, 255, 255, 0.9);
   font-size: 10.5px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 html[data-theme="segment-shorts"] .ss-fav-badge {
   position: absolute;
   z-index: 2;
-  left: 0.45rem;
-  top: 0.45rem;
+  left: 8px;
+  top: 8px;
   width: 22px;
   height: 22px;
   display: grid;
   place-items: center;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.65);
-  color: #fda4af;
+  background: rgba(0, 0, 0, 0.52);
+  color: #ff453a;
 }
 
 html[data-theme="segment-shorts"] .ss-fav-badge-icon {
@@ -499,15 +517,15 @@ html[data-theme="segment-shorts"] .ss-poster-hover-overlay {
   position: absolute;
   inset: auto 0 0;
   z-index: 1;
-  padding: 1.75rem 0.55rem 0.45rem;
-  background: linear-gradient(to top, rgba(0, 0, 0, 0.9), rgba(0, 0, 0, 0.58), transparent);
+  padding: 24px 8px 8px;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.82), rgba(0, 0, 0, 0.42), transparent);
   color: rgba(255, 255, 255, 0.88);
   font-size: 11px;
-  line-height: 1.35;
-  transform: translateY(12px);
+  line-height: 1.38;
+  transform: translateY(8px);
   opacity: 0;
   pointer-events: none;
-  transition: transform 300ms ease-out, opacity 300ms ease-out;
+  transition: transform 360ms var(--ss-ease), opacity 360ms var(--ss-ease);
 }
 
 html[data-theme="segment-shorts"] .ss-poster-hover-overlay span {
@@ -518,26 +536,34 @@ html[data-theme="segment-shorts"] .ss-poster-hover-overlay span {
 }
 
 html[data-theme="segment-shorts"] .ss-card-info {
-  padding: 0.45rem 0.6rem 0.55rem;
+  padding: 8px 10px 10px;
   display: flex;
   flex-direction: column;
-  gap: 0.15rem;
+  gap: 2px;
 }
 
 html[data-theme="segment-shorts"] .ss-card-info h3 {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
-  color: #fff;
+  letter-spacing: -0.02em;
+  color: rgba(255, 255, 255, 0.82);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition: color 320ms var(--ss-ease);
+}
+
+html[data-theme="segment-shorts"] .ss-card.ss-selected .ss-card-info h3 {
+  color: #ffffff;
 }
 
 html[data-theme="segment-shorts"] .ss-card-meta {
   margin: 0;
+  padding-right: 12px;
   font-size: 11px;
-  color: rgba(255, 255, 255, 0.65);
+  font-weight: 400;
+  color: rgba(255, 255, 255, 0.6);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -545,33 +571,32 @@ html[data-theme="segment-shorts"] .ss-card-meta {
 
 html[data-theme="segment-shorts"] .ss-load-more-card {
   flex: 0 0 104px;
-  border-radius: 16px;
-  border: 1px dashed rgba(255, 255, 255, 0.22);
-  background: rgba(255, 255, 255, 0.05);
-  color: var(--ss-muted);
-  font: 550 12.5px/1.3 var(--ss-font);
+  border: 0;
+  border-radius: var(--ss-radius-card);
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.68);
+  font: 500 13px/1.3 var(--ss-font);
   cursor: pointer;
+  transition: background-color 320ms var(--ss-ease), color 320ms var(--ss-ease);
 }
 
-/* Toast notice inside hero */
+/* Frosted toast notice inside hero */
 html[data-theme="segment-shorts"] .ss-notice {
   position: absolute;
   z-index: 6;
-  top: 4.5rem;
+  top: 72px;
   right: var(--ss-gutter);
   margin: 0;
-  padding: 0.5rem 0.85rem;
-  border-radius: 0.75rem;
-  border: 1px solid var(--ss-line);
-  background: rgba(15, 18, 26, 0.88);
-  color: #fff;
-  font-size: 12.5px;
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: rgba(28, 28, 30, 0.72);
+  color: #ffffff;
+  font-size: 13px;
+  backdrop-filter: blur(30px) saturate(180%);
+  -webkit-backdrop-filter: blur(30px) saturate(180%);
 }
 
 html[data-theme="segment-shorts"] .ss-notice[data-tone="error"] {
-  border-color: color-mix(in srgb, var(--ss-danger) 55%, transparent);
   color: var(--ss-danger);
 }
 
@@ -607,25 +632,26 @@ html[data-theme="segment-shorts"] .ss-immersive-modal .ss-controls {
   position: absolute;
   z-index: 4;
   inset: 0 0 auto;
-  padding: max(1rem, var(--safe-top, 0px)) 1rem 1rem;
-  background: linear-gradient(rgba(0, 0, 0, 0.65), transparent);
+  padding: max(16px, var(--safe-top, 0px)) 16px 16px;
+  background: linear-gradient(rgba(0, 0, 0, 0.56), transparent);
 }
 
 html[data-theme="segment-shorts"] .ss-fs-hint {
   position: absolute;
   z-index: 5;
-  top: 4.25rem;
+  top: 68px;
   left: 50%;
   transform: translateX(-50%);
   margin: 0;
-  max-width: calc(100% - 2rem);
-  padding: 0.4rem 0.9rem;
+  max-width: calc(100% - 32px);
+  padding: 8px 16px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  background: rgba(0, 0, 0, 0.72);
-  color: rgba(255, 255, 255, 0.92);
+  background: rgba(28, 28, 30, 0.72);
+  color: rgba(255, 255, 255, 0.9);
   font-size: 12px;
   white-space: nowrap;
+  backdrop-filter: blur(30px) saturate(180%);
+  -webkit-backdrop-filter: blur(30px) saturate(180%);
   pointer-events: none;
 }
 
@@ -633,26 +659,28 @@ html[data-theme="segment-shorts"] .ss-immersive-details {
   position: absolute;
   z-index: 3;
   inset: auto 0 0;
-  padding: 1.5rem 1.25rem max(1.25rem, var(--safe-bottom, 0px));
-  background: linear-gradient(transparent, rgba(0, 0, 0, 0.75) 38%, rgba(0, 0, 0, 0.92));
+  padding: 24px 24px max(24px, var(--safe-bottom, 0px));
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.7) 40%, rgba(0, 0, 0, 0.88));
 }
 
-/* Desktop hover interactions (aligned with top50-trailers 0.1.25 & host PosterCard) */
+/* Desktop hover: restrained 3px lift, whisper-soft shadow, Apple deceleration curve */
 @media (hover: hover) {
   html[data-theme="segment-shorts"] .ss-card:hover {
-    transform: translateY(-6px);
-    box-shadow: 0 22px 50px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(255, 255, 255, 0.25);
+    transform: translateY(-3px);
+    background: rgba(255, 255, 255, 0.11);
+    box-shadow: 0 14px 32px rgba(0, 0, 0, 0.36);
   }
   html[data-theme="segment-shorts"] .ss-card.ss-selected:hover {
-    transform: translateY(-6px);
-    box-shadow:
-      0 22px 50px rgba(0, 0, 0, 0.6),
-      0 0 26px rgba(139, 92, 246, 0.22),
-      inset 0 0 0 1px rgba(255, 255, 255, 0.34);
+    transform: translateY(-3px);
+    background: rgba(255, 255, 255, 0.14);
+    box-shadow: 0 16px 36px rgba(0, 0, 0, 0.44);
   }
   html[data-theme="segment-shorts"] .ss-card:hover .ss-poster img {
-    transform: scale(1.06);
-    filter: brightness(1.04) saturate(1.05);
+    transform: scale(1.03);
+    filter: brightness(1);
+  }
+  html[data-theme="segment-shorts"] .ss-card:hover .ss-card-info h3 {
+    color: #ffffff;
   }
   html[data-theme="segment-shorts"] .ss-card:hover .ss-poster-hover-overlay,
   html[data-theme="segment-shorts"] .ss-card:focus-visible .ss-poster-hover-overlay {
@@ -660,21 +688,25 @@ html[data-theme="segment-shorts"] .ss-immersive-details {
     opacity: 1;
   }
   html[data-theme="segment-shorts"] .ss-btn:hover:not(:disabled) {
-    border-color: var(--ss-line-strong);
-    background: rgba(255, 255, 255, 0.16);
+    background: var(--ss-frost-hover);
+    color: #ffffff;
   }
   html[data-theme="segment-shorts"] .ss-btn-primary:hover:not(:disabled) {
-    filter: brightness(1.04);
-    background: linear-gradient(145deg, #ffffff 0%, #d8e2f0 100%);
+    background: rgba(255, 255, 255, 0.9);
+    color: #0a0a0c;
+  }
+  html[data-theme="segment-shorts"] .ss-load-more-card:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.14);
+    color: #ffffff;
   }
 }
 
-/* Mobile layout (< 768px): 16:9 uncropped stage + explicit fullscreen + single-row rail, natural vertical flow */
+/* Mobile layout (< 768px): 16:9 uncropped stage + frosted controls & info + single-row rail */
 @media (max-width: 767px) {
   html[data-theme="segment-shorts"] {
-    --ss-gutter: 1rem;
-    --ss-card-w: 122px;
-    --ss-rail-gap: 10px;
+    --ss-gutter: 16px;
+    --ss-card-w: 120px;
+    --ss-rail-gap: 12px;
   }
 
   html[data-theme="segment-shorts"] .ss-hero {
@@ -682,8 +714,7 @@ html[data-theme="segment-shorts"] .ss-immersive-details {
     overflow: visible;
     border-radius: 0;
     background: transparent;
-    box-shadow: none;
-    padding: 0.5rem var(--ss-gutter) 0.75rem;
+    padding: 8px var(--ss-gutter) 16px;
     display: flex;
     flex-direction: column;
     gap: 0;
@@ -695,9 +726,7 @@ html[data-theme="segment-shorts"] .ss-immersive-details {
     width: 100%;
     aspect-ratio: 16 / 9;
     height: auto;
-    border-radius: 1rem 1rem 0 0;
-    border: 1px solid var(--ss-line);
-    border-bottom: 0;
+    border-radius: 16px 16px 0 0;
     background: #000;
   }
 
@@ -714,19 +743,20 @@ html[data-theme="segment-shorts"] .ss-immersive-details {
     position: static;
     inset: auto;
     justify-content: flex-start;
-    padding: 0.5rem 0.65rem;
-    background: var(--ss-inset);
-    border-inline: 1px solid var(--ss-line);
-    border-bottom: 1px solid var(--ss-line);
+    gap: 8px;
+    padding: 12px 16px 0;
+    background: rgba(24, 24, 26, 0.68);
+    backdrop-filter: blur(30px) saturate(180%);
+    -webkit-backdrop-filter: blur(30px) saturate(180%);
     pointer-events: auto;
   }
 
   html[data-theme="segment-shorts"] .ss-controls .ss-btn {
-    min-height: 2.15rem;
-    padding: 0.3rem 0.7rem;
-    font-size: 12.5px;
-    background: var(--ss-fill);
-    border-color: var(--ss-line);
+    min-height: 36px;
+    padding: 0 14px;
+    font-size: 13px;
+    background: rgba(255, 255, 255, 0.12);
+    color: rgba(255, 255, 255, 0.82);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
@@ -735,45 +765,46 @@ html[data-theme="segment-shorts"] .ss-immersive-details {
   html[data-theme="segment-shorts"] .ss-hero.ss-dock-is-hidden .ss-details {
     position: static;
     inset: auto;
-    padding: 0.75rem;
-    border: 1px solid var(--ss-line);
-    border-top: 0;
-    border-radius: 0 0 1rem 1rem;
-    background: color-mix(in srgb, var(--ss-surface) 92%, transparent);
+    padding: 16px;
+    border-radius: 0 0 16px 16px;
+    background: rgba(24, 24, 26, 0.68);
+    backdrop-filter: blur(30px) saturate(180%);
+    -webkit-backdrop-filter: blur(30px) saturate(180%);
     opacity: 1;
     pointer-events: auto;
     transition: none;
   }
 
   html[data-theme="segment-shorts"] .ss-hero h1 {
-    font-size: 17px;
+    font-size: 20px;
     text-shadow: none;
   }
 
   html[data-theme="segment-shorts"] .ss-meta,
   html[data-theme="segment-shorts"] .ss-summary {
     text-shadow: none;
-    color: var(--ss-muted);
-    font-size: 12.5px;
+    color: rgba(255, 255, 255, 0.6);
+    font-size: 13px;
   }
 
   html[data-theme="segment-shorts"] .ss-actions {
     width: 100%;
-    margin-top: 0.35rem;
+    margin-top: 8px;
+    gap: 8px;
   }
 
   html[data-theme="segment-shorts"] .ss-actions .ss-btn {
     flex: 1 1 auto;
-    min-height: 2.25rem;
-    font-size: 12.5px;
-    padding: 0.3rem 0.6rem;
+    min-height: 44px;
+    font-size: 14px;
+    padding: 0 16px;
   }
 
   html[data-theme="segment-shorts"] .ss-dock,
   html[data-theme="segment-shorts"] .ss-dock.ss-dock-hidden {
     position: static;
     inset: auto;
-    margin-top: 0.75rem;
+    margin-top: 24px;
     opacity: 1;
     pointer-events: auto;
     transition: none;
@@ -781,6 +812,8 @@ html[data-theme="segment-shorts"] .ss-immersive-details {
 
   html[data-theme="segment-shorts"] .ss-dock-sheet {
     background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
 
   html[data-theme="segment-shorts"] .ss-dock-inner {
@@ -794,9 +827,9 @@ html[data-theme="segment-shorts"] .ss-immersive-details {
   html[data-theme="segment-shorts"] .ss-notice {
     position: fixed;
     top: auto;
-    bottom: 5.5rem;
-    right: 1rem;
-    left: 1rem;
+    bottom: 88px;
+    right: 16px;
+    left: 16px;
   }
 }
 
