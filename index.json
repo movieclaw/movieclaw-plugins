@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "generated_at": "2026-12-14T04:25:11Z",
+  "generated_at": "2026-12-14T04:26:11Z",
   "signed": true,
   "key_id": "catalog-1",
   "repository": "https://github.com/movieclaw/movieclaw-plugins",
@@ -3307,9 +3307,55 @@
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=watch-friends",
       "downloads": 41,
-      "latest": "0.2.1",
-      "latest_stable": "0.2.1",
+      "latest": "0.2.2",
+      "latest_stable": "0.2.2",
       "versions": [
+        {
+          "version": "0.2.2",
+          "prerelease": false,
+          "released_at": "2026-12-14T04:26:11Z",
+          "yanked": null,
+          "notes": "- 手机端导航改为清晰的横向滚动入口，保留完整菜单名称和 44px 点击范围。\n- 改善观看足迹的标题/日期/来源可读性、长文本换行与数字对齐；统一空状态表面、弹窗关闭和底部安全区域。\n- 保留原观影记录、配置、好友、片单及互联授权，无需卸载或迁移。\n",
+          "changelog_url": "https://github.com/movieclaw/movieclaw-plugins/releases/tag/watch-friends-v0.2.2",
+          "source_url": "https://github.com/movieclaw/movieclaw-plugins/tree/watch-friends-v0.2.2/plugins/watch-friends",
+          "readme": {
+            "url": "https://raw.githubusercontent.com/movieclaw/movieclaw-plugins/watch-friends-v0.2.2/plugins/watch-friends/README.md",
+            "sha256": "4735be1ab6486d5059ae0120695b41fef60c6c80a453ca80cc3e566ebab3b5df",
+            "size": 44435
+          },
+          "runtime": "inline",
+          "sdk": "^1.0",
+          "requires": {
+            "host-ops": "^1.0",
+            "plugin-routes": "^1.0",
+            "plugin-files": "^1.0"
+          },
+          "platforms": [
+            "any"
+          ],
+          "permissions": {
+            "operations": [
+              "members.list",
+              "playback.history",
+              "search.library"
+            ],
+            "paths": [],
+            "network": true,
+            "callbacks": [],
+            "events": []
+          },
+          "web": true,
+          "dependencies": null,
+          "artifacts": [
+            {
+              "platform": "any",
+              "filename": "watch-friends-0.2.2.mcplugin",
+              "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/watch-friends-v0.2.2/watch-friends-0.2.2.mcplugin",
+              "sha256": "811d2d87213b5fc0b7aefb0904d8ba195eba9055d944e54626ce446e57e3da72",
+              "size": 948815
+            }
+          ]
+        },
         {
           "version": "0.2.1",
           "prerelease": false,
