@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "generated_at": "2026-12-14T04:30:06Z",
+  "generated_at": "2026-12-14T04:31:42Z",
   "signed": true,
   "key_id": "catalog-1",
   "repository": "https://github.com/movieclaw/movieclaw-plugins",
@@ -3083,6 +3083,94 @@
               "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/strategy-linkage-v1.0.0/strategy-linkage-1.0.0.mcplugin",
               "sha256": "ebce3bf30522a63e500372132c3db8c40e4b5aac09c2f57a329e439789efab92",
               "size": 40678
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "top50-trailers",
+      "name": "Top50 预告片",
+      "summary": "浏览 YouTube 近 30 天电影预告，订阅匹配影片并预缓存本地播放。",
+      "description": "浏览 YouTube 近一月电影预告，在 MovieClaw 订阅正片，后台缓存并播放预告片。",
+      "category": "tools",
+      "author": {
+        "name": "Migflyway",
+        "url": "https://github.com/Migflyway"
+      },
+      "homepage": "https://github.com/movieclaw/movieclaw-plugins/tree/main/plugins/top50-trailers",
+      "repository": "https://github.com/movieclaw/movieclaw-plugins/tree/main/plugins/top50-trailers",
+      "license": "见仓库许可证",
+      "origin": "official",
+      "icon": null,
+      "screenshots": [],
+      "deprecated": null,
+      "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=top50-trailers",
+      "downloads": 0,
+      "latest": "0.1.25",
+      "latest_stable": "0.1.25",
+      "versions": [
+        {
+          "version": "0.1.25",
+          "prerelease": false,
+          "released_at": "2026-12-14T04:31:42Z",
+          "yanked": null,
+          "notes": "彻底消除闲置淡隐时的亚像素与合成抖动：移除 `requestAnimationFrame` 逐帧插值、全部 `translate3d`/`scale` 位移缩放及 50 张卡片的 `backdrop-filter: blur(12px)`，改为纯 CSS `opacity` 过渡（淡出 `600ms cubic-bezier(0.25, 0.1, 0.25, 1)`，回升 `280ms`，仅在过渡期动态挂载 `will-change: opacity` 并在 `transitionend` 后自动撤除），`.hero-details` 同步零位移淡隐，全程几何位移严格为 `0px`，同时完整保留与宿主一致的海报卡片悬停与聚焦效果。\n",
+          "changelog_url": "https://github.com/movieclaw/movieclaw-plugins/releases/tag/top50-trailers-v0.1.25",
+          "source_url": "https://github.com/movieclaw/movieclaw-plugins/tree/top50-trailers-v0.1.25/plugins/top50-trailers",
+          "readme": {
+            "url": "https://raw.githubusercontent.com/movieclaw/movieclaw-plugins/top50-trailers-v0.1.25/plugins/top50-trailers/README.md",
+            "sha256": "3fb39da1c609ebb2acec932a17c0cdb71f69847a79da58fc5ec387fe8982db57",
+            "size": 3625
+          },
+          "runtime": "process",
+          "sdk": "^1.0",
+          "requires": {
+            "host-ops": "^1.0",
+            "plugin-files": "^1.0",
+            "plugin-routes": "^1.0",
+            "subscription.created": "^2.0"
+          },
+          "platforms": [
+            "any"
+          ],
+          "permissions": {
+            "operations": [
+              "discover.get-title-details",
+              "search.titles"
+            ],
+            "paths": [],
+            "network": true,
+            "callbacks": [],
+            "events": []
+          },
+          "web": true,
+          "dependencies": {
+            "lock": {
+              "url": "https://raw.githubusercontent.com/movieclaw/movieclaw-plugins/top50-trailers-v0.1.25/plugins/top50-trailers/requirements.lock",
+              "sha256": "f3d32c400338d02b9f35db78894d7b83b229773a9986ae1a21e8d78d350cb286",
+              "size": 427
+            },
+            "packages": [
+              {
+                "name": "yt-dlp",
+                "version": "2026.12.6",
+                "native": false
+              },
+              {
+                "name": "yt-dlp-ejs",
+                "version": "0.9.0",
+                "native": false
+              }
+            ]
+          },
+          "artifacts": [
+            {
+              "platform": "any",
+              "filename": "top50-trailers-0.1.25.mcplugin",
+              "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/top50-trailers-v0.1.25/top50-trailers-0.1.25.mcplugin",
+              "sha256": "a11f502a2a94a9f808e8b3eb13a8e9ddc46031b10fa63866a3dc6680b85810dd",
+              "size": 56322
             }
           ]
         }
