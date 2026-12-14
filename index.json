@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "generated_at": "2026-12-14T04:31:42Z",
+  "generated_at": "2026-12-14T04:32:46Z",
   "signed": true,
   "key_id": "catalog-1",
   "repository": "https://github.com/movieclaw/movieclaw-plugins",
@@ -2992,6 +2992,74 @@
               "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/seed-scheduler-v1.1.0/seed-scheduler-1.1.0.mcplugin",
               "sha256": "134a4587d1d6a291ae776575462961cc4ec8e87a270004542076f74e5c0a4437",
               "size": 36357
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "segment-shorts",
+      "name": "Apple TV 沉浸主题",
+      "summary": "全站 Apple TV / tvOS 视觉语言，含深黑磨砂材质、中性控件与媒体库顶部预切片段沉浸首屏。",
+      "description": "全站 Apple TV / tvOS 设计语言换肤，并在媒体库顶部嵌入预切片段沉浸式播放器与单行海报轨。",
+      "category": "library",
+      "author": {
+        "name": "Migflyway",
+        "url": "https://github.com/Migflyway"
+      },
+      "homepage": "https://github.com/movieclaw/movieclaw-plugins/tree/main/plugins/segment-shorts",
+      "repository": "https://github.com/movieclaw/movieclaw-plugins/tree/main/plugins/segment-shorts",
+      "license": "MIT",
+      "origin": "official",
+      "icon": {
+        "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/catalog/segment-shorts-icon-2780da95567b8e96.svg",
+        "sha256": "2780da95567b8e96bf9d5c708378a2048b8fb8a4798ccb3e1f5fda1c42888383",
+        "size": 679
+      },
+      "screenshots": [],
+      "deprecated": null,
+      "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=segment-shorts",
+      "downloads": 0,
+      "latest": "0.2.2",
+      "latest_stable": "0.2.2",
+      "versions": [
+        {
+          "version": "0.2.2",
+          "prerelease": false,
+          "released_at": "2026-12-14T04:32:46Z",
+          "yanked": null,
+          "notes": "- **桌面端 Hero 右上角控件组改 Apple TV 磨砂胶囊**：\n  - 默认隐藏（`opacity: 0`），鼠标移入 Hero 区域或键盘聚焦时以 280ms 淡入，闲置 2.4s 后随其他控件一起 600ms 纯 `opacity` 淡出；\n  - 暂停 / 静音 / 全屏共用一块无描边磨砂胶囊底（`rgba(28, 28, 30, 0.68)` + `blur(30px) saturate(180%)`，圆角 `999px`，高度 `38px`，图标 `16px`，组内间距 `2px`，仅悬停单个按钮时提亮）；\n  - 手机端内联 Hero 仅保留显式「全屏观看」按钮（≥ 44px 触控热区），不再堆叠暂停/静音按钮组。\n- **Hero 与海报轨呼吸间距重排 + 悬停投影零裁切**：\n  - 桌面端 Hero 底部标题/按钮区到海报轨顶部留 `32px`，海报轨底边至 Hero 下沿及下方媒体库行各留 `40px` 呼吸间距，且移除 `.ss-hero` 与 `.ss-rail-viewport` 的投影裁切（卡片悬停 `-3px` 抬升与柔影完整呈现）；\n  - 手机端 Hero 卡底到海报轨顶留 `18px`，海报轨底外边距留 `24px`。\n",
+          "changelog_url": "https://github.com/movieclaw/movieclaw-plugins/releases/tag/segment-shorts-v0.2.2",
+          "source_url": "https://github.com/movieclaw/movieclaw-plugins/tree/segment-shorts-v0.2.2/plugins/segment-shorts",
+          "readme": {
+            "url": "https://raw.githubusercontent.com/movieclaw/movieclaw-plugins/segment-shorts-v0.2.2/plugins/segment-shorts/README.md",
+            "sha256": "93bdfa26e46902ced36b635b9c788190b2e46ee64addedd38df15ab9d71c56a4",
+            "size": 2515
+          },
+          "runtime": "process",
+          "sdk": "^1.0",
+          "requires": {
+            "ui.theme": "^1.3"
+          },
+          "platforms": [
+            "any"
+          ],
+          "permissions": {
+            "operations": [],
+            "paths": [],
+            "network": false,
+            "callbacks": [],
+            "events": []
+          },
+          "web": false,
+          "dependencies": null,
+          "artifacts": [
+            {
+              "platform": "any",
+              "filename": "segment-shorts-0.2.2.mcplugin",
+              "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/segment-shorts-v0.2.2/segment-shorts-0.2.2.mcplugin",
+              "sha256": "1bb9dca3a890af3f0e65ae2ee29fe25cbbe48c26d34df7393157adb2bb282145",
+              "size": 51597
             }
           ]
         }
