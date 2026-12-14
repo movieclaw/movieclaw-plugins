@@ -1700,6 +1700,11 @@ html[data-theme="segment-shorts"] .ss-immersive-details {
     padding: 0;
   }
 
+  html[data-theme="segment-shorts"] .ss-dock-header {
+    flex-wrap: wrap;
+    gap: 10px 12px;
+  }
+
   html[data-theme="segment-shorts"] .ss-rail-viewport {
     padding-top: 8px;
     padding-bottom: 16px;

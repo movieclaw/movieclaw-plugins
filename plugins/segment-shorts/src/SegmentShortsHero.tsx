@@ -14,13 +14,24 @@ import {
 } from "@movieclaw/theme-sdk";
 import {
   type ClipPolicy,
+  INITIAL_SCAN_PAGES,
+  RECUT_BATCH_COOLDOWN_MS,
+  RECUT_DEFAULT_BATCH,
+  type RecentLibraryItem,
   type ReelClipProgress,
   type ReelItem,
   fetchClipPolicy,
+  fetchRecentLibraryItems,
   fetchReelClips,
+  fetchReelClipsWindow,
   formatClipDuration,
+  rankFreshClips,
+  readClipRefreshState,
   resolveClipUrl,
+  runBatchedClipRefresh,
+  selectRecutCandidates,
   setFavoriteMark,
+  writeClipRefreshState,
 } from "./api";
 
 const PAGE_LIMIT = 20;
@@ -151,6 +162,7 @@ export function SegmentShortsHero() {
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [refreshingClips, setRefreshingClips] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ text: string; tone: "info" | "error" } | null>(null);
 
@@ -187,6 +199,9 @@ export function SegmentShortsHero() {
   const dockScrollTimerRef = useRef<number | null>(null);
   const mobileNativeFsRef = useRef(false);
   const loadingMoreRef = useRef(false);
+  const refreshingClipsRef = useRef(false);
+  const recentItemsRef = useRef<RecentLibraryItem[]>([]);
+  const refreshAbortRef = useRef<AbortController | null>(null);
 
   const current = useMemo(() => {
     if (!items.length) return null;
@@ -213,7 +228,7 @@ export function SegmentShortsHero() {
     }
   }, []);
 
-  // Load clip policy (gracefully degrading on 404) and initial pre-cut clip feed.
+  // Load clip policy (gracefully degrading on 404), recent library items, and initial clip window.
   const loadInitial = useCallback(async (forceNewSeed = false) => {
     setLoading(true);
     setError(null);
@@ -227,12 +242,34 @@ export function SegmentShortsHero() {
         setHasMore(false);
         return;
       }
-      const feed = await fetchReelClips({
-        limit: PAGE_LIMIT,
-        seed: forceNewSeed ? null : undefined,
+      const [recentItems, feed] = await Promise.all([
+        fetchRecentLibraryItems(),
+        fetchReelClipsWindow({
+          limit: PAGE_LIMIT,
+          maxPages: INITIAL_SCAN_PAGES,
+          seed: forceNewSeed ? null : undefined,
+        }),
+      ]);
+      recentItemsRef.current = recentItems;
+      const ranked = rankFreshClips(feed.items, recentItems, {
+        shuffleWithinFresh: forceNewSeed,
+        shuffleSeed: feed.seed,
       });
-      setItems(feed.items);
-      setSelectedId(feed.items[0]?.id ?? null);
+      // Record initial observation timestamps for ready clips (used to spot later updates).
+      const nowMs = Date.now();
+      const refreshState = readClipRefreshState(nowMs);
+      let stateChanged = false;
+      for (const item of ranked) {
+        const mediaId = item.title.media_item_id;
+        if (!refreshState.seenClipAt[mediaId]) {
+          refreshState.seenClipAt[mediaId] = nowMs;
+          stateChanged = true;
+        }
+      }
+      if (stateChanged) writeClipRefreshState(refreshState);
+
+      setItems(ranked);
+      setSelectedId(ranked[0]?.id ?? null);
       setProgress(feed.clips);
       setSeed(feed.seed);
       setNextOffset(feed.next_offset);
@@ -261,7 +298,9 @@ export function SegmentShortsHero() {
       setItems((prev) => {
         const seen = new Set(prev.map((it) => it.id));
         const added = feed.items.filter((it) => !seen.has(it.id));
-        return added.length ? [...prev, ...added] : prev;
+        if (!added.length) return prev;
+        const rankedAdded = rankFreshClips(added, recentItemsRef.current);
+        return [...prev, ...rankedAdded];
       });
       setProgress(feed.clips);
       setNextOffset(feed.next_offset);
@@ -273,6 +312,99 @@ export function SegmentShortsHero() {
       setLoadingMore(false);
     }
   }, [hasMore, nextOffset, seed]);
+
+  // Rate-limited on-demand / stale clip refresh (capped per batch to avoid full-library transcoding).
+  const handleRefreshClips = useCallback(async () => {
+    if (refreshingClipsRef.current) return;
+    const nowMs = Date.now();
+    const state = readClipRefreshState(nowMs);
+    const waitMs = RECUT_BATCH_COOLDOWN_MS - (nowMs - state.lastBatchAt);
+    if (state.lastBatchAt > 0 && waitMs > 0) {
+      const waitSec = Math.max(1, Math.ceil(waitMs / 1000));
+      showNotice(`片段更新冷却中，请 ${waitSec} 秒后再试（单批上限 ${RECUT_DEFAULT_BATCH} 部）`);
+      return;
+    }
+
+    refreshingClipsRef.current = true;
+    setRefreshingClips(true);
+    const controller = new AbortController();
+    refreshAbortRef.current?.abort();
+    refreshAbortRef.current = controller;
+
+    try {
+      const latestRecent = await fetchRecentLibraryItems(undefined, controller.signal);
+      if (latestRecent.length) recentItemsRef.current = latestRecent;
+      const { candidates, skippedCooldown, cappedTotal } = selectRecutCandidates({
+        recentItems: recentItemsRef.current,
+        readyItems: items,
+        seenClipAt: state.seenClipAt,
+        lastAttemptAt: state.lastAttemptAt,
+        maxBatch: RECUT_DEFAULT_BATCH,
+        nowMs,
+      });
+
+      if (!candidates.length) {
+        showNotice(
+          skippedCooldown > 0
+            ? `近期 ${skippedCooldown} 部影片刚核验过，暂无需要补切的新片段`
+            : "近期入库影片的片段均已是最新状态",
+        );
+        return;
+      }
+
+      const result = await runBatchedClipRefresh({
+        candidates,
+        maxBatch: RECUT_DEFAULT_BATCH,
+        signal: controller.signal,
+      });
+
+      if (controller.signal.aborted) return;
+
+      const doneMs = Date.now();
+      const nextState = readClipRefreshState(doneMs);
+      nextState.lastBatchAt = doneMs;
+      for (const candidate of candidates) {
+        nextState.lastAttemptAt[candidate.mediaItemId] = doneMs;
+      }
+      for (const readyItem of result.readyItems) {
+        nextState.seenClipAt[readyItem.title.media_item_id] = doneMs;
+      }
+      writeClipRefreshState(nextState);
+
+      let newlyAddedCount = 0;
+      if (result.readyItems.length) {
+        setItems((prev) => {
+          const byId = new Map(prev.map((it) => [it.title.media_item_id, it]));
+          for (const readyItem of result.readyItems) {
+            const mediaId = readyItem.title.media_item_id;
+            if (!byId.has(mediaId)) newlyAddedCount += 1;
+            byId.set(mediaId, readyItem);
+          }
+          return rankFreshClips(Array.from(byId.values()), recentItemsRef.current);
+        });
+      }
+
+      const summaryParts: string[] = [`已分批核验 ${result.checked} 部最新影片`];
+      if (newlyAddedCount > 0) summaryParts.push(`新入列 ${newlyAddedCount} 部`);
+      if (result.queuedIds.length > 0) {
+        summaryParts.push(`按需排入重切/补切 ${result.queuedIds.length} 部（稍后刷新可见）`);
+      } else if (newlyAddedCount === 0) {
+        summaryParts.push("现有片段均未过期");
+      }
+      if (cappedTotal > RECUT_DEFAULT_BATCH) {
+        summaryParts.push(`单批限流 ${RECUT_DEFAULT_BATCH} 部`);
+      }
+      showNotice(summaryParts.join(" · "));
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        showNotice(err instanceof Error ? err.message : "按需更新片段失败", "error");
+      }
+    } finally {
+      if (refreshAbortRef.current === controller) refreshAbortRef.current = null;
+      refreshingClipsRef.current = false;
+      setRefreshingClips(false);
+    }
+  }, [items, showNotice]);
 
   // Idle opacity fade helpers (desktop only, pure opacity 600ms out / 280ms in).
   const cancelIdleHide = useCallback(() => {
@@ -486,6 +618,7 @@ export function SegmentShortsHero() {
       if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
       if (fsHintTimerRef.current) window.clearTimeout(fsHintTimerRef.current);
       if (dockScrollTimerRef.current) window.clearTimeout(dockScrollTimerRef.current);
+      refreshAbortRef.current?.abort();
     };
   }, [cancelIdleHide]);
 
@@ -1051,8 +1184,18 @@ export function SegmentShortsHero() {
                   <button
                     type="button"
                     className="ss-btn ss-btn-sm"
+                    onClick={() => void handleRefreshClips()}
+                    disabled={refreshingClips}
+                    data-testid="ss-refresh-clips"
+                    title={`按需核验并分批补切/重切最近入库与过期片段（单批上限 ${RECUT_DEFAULT_BATCH} 部）`}
+                  >
+                    {refreshingClips ? "更新中…" : "更新片段"}
+                  </button>
+                  <button
+                    type="button"
+                    className="ss-btn ss-btn-sm"
                     onClick={() => void loadInitial(true)}
-                    title="随机换一批预切片段"
+                    title="在新片池内随机换一批预切片段"
                   >
                     换一批
                   </button>
