@@ -28,7 +28,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import HTMLResponse
-from pydantic import BaseModel, Field, SecretStr, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from movieclaw_api.plugins.keys import HOST_OPS, PLUGIN_DATA, PLUGIN_FILES, PLUGIN_ROUTES
 from movieclaw_sdk import Context, plugin
@@ -50,6 +50,7 @@ import p115recognition as recognition
 import p115flow as flow
 import p115batch as batch
 import p115requests as requests
+import p115probe as probe
 import p115links as links
 import p115board as board
 import p115repair as repair
@@ -60,7 +61,7 @@ from p115compat import cloud_scan_body, library_languages, naming_title
 from p115storage import ChunkedStore
 
 PLUGIN_ID = "p115-import"
-VERSION = "0.4.14"
+VERSION = "0.5.4"
 JOB_TRANSFER = "p115-import:transfer"
 #: 库网盘目录下的暂存目录名（点开头，媒体库扫描会跳过它）
 STAGING_DIR = ".p115-import"
@@ -103,21 +104,6 @@ class Settings(BaseModel):
         title="云下载失败自动重试",
         description="打开后云下载失败会在 5 分钟后自动再试一次（仍失败就停下报错）。默认关闭：115 那边失败通常重试也一样，报错给你更清楚。",
     )
-    wecom_entry: bool = Field(
-        True,
-        title="接受企业微信转发的链接",
-        description="打开后接受 wecom-notify 转发过来的 115 分享链接 / ed2k / 磁力并直接转存入库。企业微信的接收与发送都由 wecom-notify 负责，这里只做转存。",
-    )
-    wecom_user: str = Field(
-        "",
-        title="结果推给谁（企业微信 UserID）",
-        description="转存结果推给这个人（成员账号，不是姓名）。谁能发链接由 wecom-notify 的白名单决定；这里只影响结果发给谁，留空则用 wecom-notify 设置里的接收人。",
-    )
-    wecom_push_url: SecretStr = Field(
-        default_factory=lambda: SecretStr(""),
-        title="结果通知地址（wecom-notify 的推送接口）",
-        description="填 wecom-notify 插件给出的签名推送地址；转存成功/失败都由它发消息。留空则结果只写日志。",
-    )
     dry_run: bool = Field(
         False,
         title="只预演不执行",
@@ -133,16 +119,16 @@ class SettingsManager:
     """配置仅在插件工作台管理；旧宿主配置在首次启动时安全迁入。"""
     KEY = "workbench-settings-v1"
 
-    def __init__(self, store, current):
+    def __init__(self, store, current, stored=None):
         self.store = store
         self.current = current
+        # 已退役字段只在原加密快照中留作回退，不再进入运行配置、界面或接口。
+        self._stored = dict(stored or {})
         self.lock = asyncio.Lock()
 
     @staticmethod
     def serialize(settings):
-        values = settings.model_dump(mode="python")
-        values["wecom_push_url"] = settings.wecom_push_url.get_secret_value()
-        return values
+        return settings.model_dump(mode="python")
 
     @classmethod
     async def load(cls, store, legacy):
@@ -156,23 +142,17 @@ class SettingsManager:
                 raise RuntimeError("配置迁移未能核验，已停止加载，原设置仍保留")
         else:
             current = Settings.model_validate(saved)
-        return cls(store, current)
+        return cls(store, current, saved)
 
     def view(self):
-        values = self.serialize(self.current)
-        # 旧企微字段保留在加密数据中供回退，不再用于发送或显示在工作台。
-        values.pop("wecom_user", None)
-        values.pop("wecom_push_url", None)
-        schema = Settings.model_json_schema()
-        schema["properties"].pop("wecom_user", None)
-        schema["properties"].pop("wecom_push_url", None)
-        return {"editable": True, "schema": schema, "values": values, "secrets_set": []}
+        return {"editable": True, "schema": Settings.model_json_schema(),
+                "values": self.serialize(self.current), "secrets_set": []}
 
     async def update(self, changes):
         unknown = set(changes) - set(Settings.model_fields)
         if unknown:
             raise ValueError("包含未知设置项")
-        bools = {"offline_enabled", "offline_retry", "wecom_entry", "dry_run"}
+        bools = {"offline_enabled", "offline_retry", "dry_run"}
         for key, value in changes.items():
             if key in bools and not isinstance(value, bool):
                 raise ValueError("开关设置必须为真或假")
@@ -188,7 +168,9 @@ class SettingsManager:
             if updated.login_app not in Settings.model_json_schema()["properties"]["login_app"]["enum"]:
                 raise ValueError("请选择列表中的扫码登录端")
             # 先加密持久化，再切换内存配置；写入失败不影响当前配置。
-            await self.store.set(self.KEY, self.serialize(updated), secret=True)
+            stored = {**self._stored, **self.serialize(updated)}
+            await self.store.set(self.KEY, stored, secret=True)
+            self._stored = stored
             self.current = updated
             return self.view()
 
@@ -642,6 +624,13 @@ async def _target(ctx, ops, *, kind, title, year, tmdb_id, resolved):
         raise HTTPException(status_code=409, detail="没有可用的目标媒体库，请先在「媒体库」里建一个")
 
     libraries = await ops.call("library.list", {"scope": "all"})
+    if resolved.get("member_access"):
+        allowed = set(resolved.get("visible_library_ids") or [])
+        if not allowed or library_id not in allowed:
+            raise HTTPException(403, detail="这部作品的目标媒体库未开放成员共享入库，请联系管理员调整分库或权限")
+        actual = next((row for row in libraries or [] if row.get("id") == library_id), None)
+        if actual is None:
+            raise HTTPException(403, detail="目标媒体库当前不可用，请联系管理员")
     library = next((row for row in libraries or [] if row.get("id") == library_id), None)
     if library is None:
         raise HTTPException(status_code=409, detail=f"媒体库 {library_id} 不存在")
@@ -775,6 +764,9 @@ async def _recognize_input(ctx, ops, share_title, paths, body):
         await _core_parser.ensure()
         evidence = await asyncio.to_thread(recognition.collect_evidence, share_title, paths, body)
         result = await recognition.recognize(ops, evidence, body)
+        if getattr(body, "member_access", False):
+            result["member_access"] = True
+            result["visible_library_ids"] = list(getattr(body, "visible_library_ids", []))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except PermissionError as exc:
@@ -994,6 +986,12 @@ async def build_plan(ctx, body) -> dict:
     return base.model_dump()
 
 
+def _offline_from_checkpoint(item: dict) -> api.OfflineItem:
+    """恢复云下载回执时，忽略仅供归位使用的真实文件编号等扩展字段。"""
+    fields = api.OfflineItem.__dataclass_fields__
+    return api.OfflineItem(**{key: value for key, value in item.items() if key in fields})
+
+
 async def _offline_plan(ctx, pan, ops, items: list, body) -> dict:
     """电驴 / 磁力：先按链接自带的名字与体积算，能判断"库里更大"就不消耗离线配额。"""
     if len(items) > MAX_FILES:
@@ -1006,8 +1004,13 @@ async def _offline_plan(ctx, pan, ops, items: list, body) -> dict:
 
     names = [i.name for i in items]
     guessed = next((name for name in names if name), "")
-    evidence, resolved = await _recognize_input(ctx, ops, "", names, body)
-    kind = resolved.get("kind") or evidence["kind"]
+    if getattr(body, "_deferred_recognition", False):
+        # 暂存里已经有真实文件：只重新尝试识别，失败时绝不能重新提交云下载。
+        evidence = None
+        resolved = getattr(body, "_probe_resolved", None) or {"kind": body.kind or "movie"}
+    else:
+        evidence, resolved = await _recognize_input(ctx, ops, "", names, body)
+    kind = resolved.get("kind") or (evidence or {}).get("kind") or body.kind or "movie"
     base = Plan(
         share_code="",
         receive_code="",
@@ -1024,6 +1027,30 @@ async def _offline_plan(ctx, pan, ops, items: list, body) -> dict:
         base.status = target.get("status") or "not_found"
         base.candidates = target.get("candidates") or []
         base.message = target.get("message") or "没能确定是哪部作品"
+        # 裸磁力没有 dn 时，哈希不是片名。只在已有名字仍不能识别时才先云下载，
+        # 从暂存里的真实目录/文件名补足证据；plan 保持只读，不写网盘。
+        if getattr(body, "_deferred_recognition", False) or any(not item.name.strip() for item in items):
+            staging = getattr(body, "_probe_staging", None) or await probe.choose_staging(ops, base.kind)
+            if getattr(body, "member_access", False) and int(staging.get("library_id") or 0) not in set(body.visible_library_ids):
+                raise HTTPException(403, detail="暂存目标媒体库未开放成员共享入库，未执行云下载")
+            for key, value in staging.items():
+                setattr(base, key, value)
+            base.status = "deferred"
+            digest = hashlib.sha1(
+                "\n".join(sorted(i.info_hash or i.url for i in items)).encode()
+            ).hexdigest()[:12]
+            base.staging_dir_name = f"{STAGING_DIR}/offline-{digest}"
+            base.message = ("真实文件名仍不足以确定作品，暂存已保留；请补充片名和年份"
+                if getattr(body, "_deferred_recognition", False) else
+                "链接里没有完整片名，先云下载到暂存区，读取真实文件名后再识别")
+            result = base.model_dump()
+            result["probe_items"] = [
+                {"url": item.url, "name": item.name, "size": item.size,
+                 "info_hash": item.info_hash, "kind": item.kind}
+                for item in items
+            ]
+            result["deferred_recognition"] = True
+            return result
         return base.model_dump()
 
     for key in ("tmdb_id", "kind", "title", "year", "library_id", "library_name",
@@ -1133,6 +1160,9 @@ async def run_plan(ctx, plan, context=None):
     ops=await ctx.use(HOST_OPS).client(ctx)
     pan=get_pan(ctx,store)
     pipeline=flow.Flow(ctx,pan,ops,store,context,plan,existing=_existing_item)
+    ctx.logger.info("转存计划身份：ref=%s library=%s tmdb=%s 计划暂存=%s",
+                    plan.get("request_ref"), plan.get("library_id"), plan.get("tmdb_id"),
+                    plan.get("staging_dir_name"))
     return await pipeline.run()
 
 
@@ -1252,11 +1282,15 @@ class PlanBody(BaseModel):
     kind: str | None = Field(None, description="movie / tv；不给就按文件名自动判断")
     title: str | None = Field(None, description="片名（识别不准时手动指定）")
     year: int | None = Field(None, description="年份（识别不准时手动指定）")
+    # 成员网页内部标记：提交后随加密请求保存，后台识别时继续按可见库收口。
+    # 来自共享页面的任意请求都视为成员请求；网页不依赖会员自述身份。
+    member_access: bool = Field(False)
+    visible_library_ids: list[int] = Field(default_factory=list)
 
 
 class ApplyBody(PlanBody):
     yes: bool = Field(False, description="确认执行；不加 --yes 只预演")
-    notify: bool = Field(False, description="通过系统通知发送转存进度（网页默认勾选；命令行默认不打扰）")
+    notify: bool = Field(False, description="通过系统通知发送转存进度（仅管理员命令行可用；成员在页面查看进度）")
 
 
 class RecognizeBody(BaseModel):
@@ -1289,12 +1323,7 @@ class CleanupOldBody(BaseModel):
 class CleanupStagingBody(BaseModel):
     library_id: int = Field(description="媒体库编号，仅检查该库主网盘根直下的.p115-import")
     expected_dir_id: str | None = Field(None, description="预演确认的暂存父目录编号；执行时必须一致")
-    yes: bool = Field(False, description="确认清理；不带yes只列出完整内容并判空，不修改网盘")
-
-
-class IngestBody(PlanBody):
-    user: str = Field("", description="发起人（用于结果通知）")
-    message_id: str = Field("", description="可选消息编号，用于入口重发追踪")
+    yes: bool = Field(False, description="确认清理；不带yes只预演：列出会保留哪些批次、会清掉哪些残留，不修改网盘")
 
 
 class LoginBody(BaseModel):
@@ -1316,6 +1345,15 @@ class ResumeBody(BaseModel):
     year: int | None = Field(None, ge=1888, le=2100, description="可选的年份")
 
 
+class MemberTitleSearchBody(BaseModel):
+    query: str = Field(min_length=1, max_length=200, description="用于识别作品的中文名或原名，仅查询 TMDB")
+    kind: str = Field("tv", pattern="^(movie|tv)$", description="movie / tv")
+
+
+class MemberDismissBody(BaseModel):
+    job_id: str = Field(min_length=1, max_length=100, description="成员看板中需要忽略的115请求编号")
+
+
 @plugin(
     PLUGIN_ID,
     title="115 分享转存入库",
@@ -1323,6 +1361,7 @@ class ResumeBody(BaseModel):
     permissions=(
         "dl.resolve-target",
         "discover.get-title-details",
+        "search.titles",
         "library.list",
         "library.items.get",
         "library.scan.start",
@@ -1350,9 +1389,15 @@ async def apply(ctx: Context) -> None:
     publisher = await ctx.use(PLUGIN_EVENTS).register(ctx, notify.NOTICE)
 
     async def push_notification(context, text, *, plan=None, result=None):
+        # 成员区不广播转存结果：成员在共享看板看进度，管理员仍按原规则接收通知。
         return await notify.publish(publisher, context.logger, text, plan=plan, result=result)
 
-    runner=requests.RequestRunner(ctx,store,jobs,ops,plan_body=PlanBody,build_plan=build_plan,push=push_notification,dispatch_lock=_submit_lock)
+    async def rebuild_offline(body, items):
+        return await _offline_plan(ctx, _pan, ops, [_offline_from_checkpoint(item) for item in items], body)
+
+    probing = probe.OfflineProbe(ctx, _pan, ops, store, rebuild_offline)
+    runner=requests.RequestRunner(ctx,store,jobs,ops,plan_body=PlanBody,build_plan=build_plan,
+        push=push_notification,probe=probing,dispatch_lock=_submit_lock)
 
     async def handler(context: JobContext, data: dict) -> dict:
         plan = await store.get(data["plan_ref"],default=None) if data.get("plan_ref") else data.get("plan")
@@ -1405,8 +1450,25 @@ async def apply(ctx: Context) -> None:
         primary=await staging_root(data["library_id"])
         if str(primary["remote_dir_id"])!=str(data["root_id"]) or int(primary["account_id"])!=int(data["account_id"]):
             raise JobBlocked("媒体库网盘位置已变化，未清理任何目录")
-        return await flow.cleanup_empty_holder(_pan,primary["remote_dir_id"],context=context,
-                                                expected_id=data["expected_dir_id"])
+        async def busy(batch_id):
+            # 还在进行中的云下载会继续往暂存目录写文件，先把它排除在清理之外。
+            active=await ops.call("jobs.list",{"active_only":True,"limit":200})
+            rows=active.get("items") if isinstance(active,dict) else active
+            for job in rows or []:
+                if job.get("job_type")!=JOB_TRANSFER:
+                    continue
+                plan_ref=(job.get("input_data") or {}).get("plan_ref") or ""
+                plan=await store.get(plan_ref,default=None) if plan_ref else None
+                if not plan:
+                    continue
+                key="flow:"+flow.digest([plan.get("request_ref") or plan.get("staging_dir_name"),
+                                          plan.get("library_id"),plan.get("tmdb_id")])
+                state=await store.get(key,default={}) or {}
+                if str(state.get("staging_id") or "")==str(batch_id):
+                    return True
+            return False
+        return await flow.cleanup_staging_batches(_pan,primary["remote_dir_id"],context=context,
+                                                  expected_id=data["expected_dir_id"],busy=busy)
 
     ctx.contribute(JOB_HANDLERS,"p115-import:cleanup-staging",RegisteredJobHandler(
         cleanup_handler,frozenset({1}),title="清理115空暂存父目录"))
@@ -1471,7 +1533,7 @@ async def apply(ctx: Context) -> None:
     router = APIRouter()
 
     @router.get("/settings", operation_id=f"plugins.{PLUGIN_ID}.settings.show",
-                summary="115 转存工作台设置（通知地址不回显）")
+                summary="115 转存工作台设置")
     async def show_settings():
         return manager.view()
 
@@ -1496,7 +1558,7 @@ async def apply(ctx: Context) -> None:
         except OpsError as exc:
             raise HTTPException(exc.status if exc.status in (400,403,404,409) else 502,detail=exc.message) from exc
 
-    # ------------------------------------------------------------------ 企业微信入口
+    # ------------------------------------------------------------------ 登录与运行状态
     @router.get("/status", operation_id=f"plugins.{PLUGIN_ID}.status",
                 summary="115 分享转存入库：登录与授权状态")
     async def status():
@@ -1533,9 +1595,7 @@ async def apply(ctx: Context) -> None:
             "dry_run": bool(ctx.config.dry_run),
             "offline_enabled": bool(ctx.config.offline_enabled),
             "offline_retry": bool(ctx.config.offline_retry),
-            "wecom_entry": bool(ctx.config.wecom_entry),
             "notification_delivery": "system",
-            "wecom_last_hit": await store.get("wecom_last_hit", default=None),
             "login_page": "/api/v1/plugins/p115-import/login",
             "login_page_note": "在已登录 MovieClaw 的浏览器里打开这个地址，选登录端就能出二维码",
         }
@@ -1701,9 +1761,22 @@ async def apply(ctx: Context) -> None:
         if not str(state.get("job_type") or "").startswith(PLUGIN_ID + ":"):
             raise HTTPException(400, detail="这不是115导入任务")
         status = str(state.get("status") or "")
+        # 识别任务交接后会先显示成功；需要继续修的是它尚未完成的转存子任务。
         if status not in ("failed", "blocked", "cancelled"):
-            return {"status": "noop", "job_id": body.job_id, "job_created": False,
-                    "message": "这条任务已经结束（或还在跑），不需要接回"}
+            ref = str((state.get("input_data") or {}).get("request_ref") or "")
+            saved = await store.get("request-state:" + ref, default={}) or {} if ref else {}
+            child_id = saved.get("transfer_job_id")
+            if child_id:
+                child = await ops.call("jobs.show", {"job_id": child_id})
+                if str(child.get("status") or "") in ("failed", "blocked", "cancelled"):
+                    state = child
+                    status = str(state.get("status") or "")
+                else:
+                    return {"status": "noop", "job_id": child_id, "job_created": False,
+                            "message": "转存任务还在处理或已完成，不需要接回"}
+            else:
+                return {"status": "noop", "job_id": body.job_id, "job_created": False,
+                        "message": "这条任务已经结束（或还在跑），不需要接回"}
         chosen = {key: value for key, value in (
             ("tmdb_id", body.tmdb_id), ("kind", body.kind),
             ("title", (body.title or "").strip() or None), ("year", body.year),
@@ -1717,14 +1790,82 @@ async def apply(ctx: Context) -> None:
             resumed = actual.get("id") or body.job_id
             return {"status": "started", "job_id": resumed, "job_created": False,
                     "message": "已把原任务重新排队，从原有检查点继续"}
-        if str(state.get("job_type")) != requests.JOB:
-            raise HTTPException(400, detail="这条任务已经过了识别阶段，直接重试即可；选作品只在链接受理任务上有用")
-        ref = str((state.get("input_data") or {}).get("request_ref") or "")
+        if str(state.get("job_type")) not in (requests.JOB, JOB_TRANSFER):
+            raise HTTPException(400, detail="这条任务不是可恢复的115识别或转存任务")
+        original_request_id = str((state.get("input_data") or {}).get("request_ref") or "")
+        ref = original_request_id
+        if not ref and str(state.get("job_type")) == JOB_TRANSFER:
+            plan_ref = (state.get("input_data") or {}).get("plan_ref")
+            transfer_plan = await store.get(str(plan_ref), default=None) if plan_ref else None
+            ref = str((transfer_plan or {}).get("request_ref") or "")
+            if not ref and str(plan_ref or "").startswith("transfer:"):
+                # 旧缺陷会把请求编号从计划里丢掉；私有计划键仍保留同一编号。
+                ref = str(plan_ref)[len("transfer:"):]
         raw = await store.get("input:" + ref, default=None) if ref else None
         if not raw:
             raise HTTPException(404, detail="原链接资料已过保留期，请把链接重新粘贴到提交框")
         merged = {**raw, **chosen}
         body_in = PlanBody(**{key: value for key, value in merged.items() if key in PlanBody.model_fields})
+        if raw.get("user") == "member":
+            body_in = body_in.model_copy(update={"member_access": True,
+                "visible_library_ids": list(raw.get("visible_library_ids") or [])})
+        saved = await store.get("request-state:" + ref, default={}) or {}
+        if saved.get("probe"):
+            # 已云下载的匿名磁力要在原暂存批次里补作品线索，不能换一批重复提交。
+            # 已经交接过的转存任务也必须先修正计划引用；否则子任务会丢失请求编号，
+            # 读取不到 probe_ready，进而尝试重复云下载。
+            await store.set("input:" + ref, {**raw, **chosen}, secret=True)
+            child_id = saved.get("transfer_job_id")
+            if child_id:
+                child = await ops.call("jobs.show", {"job_id": child_id})
+                plan_ref = (child.get("input_data") or {}).get("plan_ref")
+                transfer_plan = await store.get(str(plan_ref), default=None) if plan_ref else None
+                if transfer_plan is None:
+                    raise HTTPException(409, detail="原转存计划已缺失，未重复云下载；请重新提交链接")
+                probe = saved["probe"]
+                discovered = list((probe.get("ready") or {}).values())
+                names = [row["name"] for row in discovered]
+                inferred = naming.batch_units(names) if body_in.kind != "movie" else {}
+                kind = body_in.kind or ("tv" if any(inferred.get(name) for name in names) else "movie")
+                evidence_body = body_in.model_copy(update={"kind": kind})
+                _, resolved = await _recognize_input(ctx, ops, "", names, evidence_body)
+                rebuild_body = body_in.model_copy(update={"kind": resolved.get("kind") or kind,
+                                                          "tmdb_id": resolved.get("tmdb_id")})
+                rebuild_body._deferred_recognition = True
+                rebuild_body._probe_resolved = resolved
+                rebuild_body._probe_staging = {"cloud_root_id": probe["cloud_root_id"],
+                    "cloud_root_path": probe.get("cloud_root_path") or "",
+                    "cloud_account_id": probe["cloud_account_id"],
+                    "library_id": transfer_plan.get("library_id"),
+                    "library_name": transfer_plan.get("library_name") or ""}
+                final = await _offline_plan(ctx, _pan, ops,
+                    [_offline_from_checkpoint(row) for row in discovered], rebuild_body)
+                if final.get("status") != "ready":
+                    raise HTTPException(409, detail=final.get("message") or "补充线索后仍不能确认作品，未重复云下载")
+                final["request_ref"] = ref
+                flow_key = "flow:" + flow.digest([ref, final["library_id"], final["tmdb_id"]])
+                checkpoint = await store.get(flow_key, default={}) or {}
+                checkpoint["probe_ready"] = True
+                checkpoint["staging_id"] = str(probe["staging_id"])
+                checkpoint["submitted"] = True
+                checkpoint.pop("submit_intent", None)
+                await store.set(flow_key, checkpoint, secret=True)
+                await store.set(str(plan_ref), final, secret=True)
+                saved["plan"] = final
+                saved["probe_completed"] = True
+                await store.set("request-state:" + ref, saved, secret=True)
+                restarted = await ops.call("jobs.retry", {"job_id": child_id})
+                actual = restarted.get("job") or restarted
+                resumed = actual.get("id") or actual.get("job_id") or child_id
+                saved["transfer_job_id"] = resumed
+                await store.set("request-state:" + ref, saved, secret=True)
+                return {"status": "started", "job_id": resumed, "job_created": False,
+                        "message": "已修正原暂存批次的续跑检查点，不重复云下载"}
+            restarted = await ops.call("jobs.retry", {"job_id": original_request_id or body.job_id})
+            actual = restarted.get("job") or restarted
+            resumed = actual.get("id") or actual.get("job_id") or body.job_id
+            return {"status": "started", "job_id": resumed, "job_created": False,
+                    "message": "已补充作品线索，在原暂存批次继续识别，不重复云下载"}
         result = await requests.submit(ctx, store, jobs, ops, body_in,
                                        user=raw.get("user") or "",
                                        lock=_submit_lock)
@@ -1734,8 +1875,8 @@ async def apply(ctx: Context) -> None:
                  summary="检查/清理指定媒体库的空.p115-import父目录；有任何文件或批次子目录均保留")
     async def cleanup_staging_now(body: CleanupStagingBody):
         primary=await staging_root(body.library_id)
-        checked=await flow.cleanup_empty_holder(_pan,primary["remote_dir_id"],
-                                                expected_id=body.expected_dir_id,dry_run=True)
+        checked=await flow.cleanup_staging_batches(_pan,primary["remote_dir_id"],
+                                                   expected_id=body.expected_dir_id,dry_run=True)
         if not body.yes or checked.get("status")!="preview":
             return checked
         if not body.expected_dir_id:
@@ -1746,7 +1887,7 @@ async def apply(ctx: Context) -> None:
             dedupe_key="cleanup:"+str(primary["account_id"])+":"+str(primary["remote_dir_id"]),
             resources=[ResourceRef("p115-writer",str(primary["account_id"]),"target")])
         return {"status":"started","job_id":ref.id,"job_created":ref.created,
-                "message":"已提交空父目录清理，执行前再次检查完整子项，不删除任何非空目录"}
+                "message":"已提交暂存清理：留着视频或字幕的批次原样保留，只清掉已收尾的批次与广告残留"}
 
     @router.post("/repair-names",operation_id=f"plugins.{PLUGIN_ID}.repair-names",
                  summary="根据成功任务的原始文件ID预演或还原洗版临时名，不删除任何文件")
@@ -1854,41 +1995,128 @@ async def apply(ctx: Context) -> None:
                        + ("，媒体库台账已同步" if scanned else "；扫描没跑成，几分钟后网盘同步也会跟上"),
         }
 
-    @router.get("/wecom/ingest-url", operation_id=f"plugins.{PLUGIN_ID}.wecom.ingest-url",
-                summary="取两段地址：入库接口（给 wecom-notify 转发用）与结果推送地址")
-    async def ingest_url():
-        ingest = await routes.sign(ctx, "/ingest", absolute=True)
-        return {
-            "ingest_url": ingest,
-            "hint": "把这个地址填到 wecom-notify 插件设置里的「115 转存插件的入库地址」",
-        }
-
     routes.mount(ctx, router)
 
-    ingest_router = APIRouter()
+    # 成员区只放协作收片所需的最小接口。宿主不会把成员编号交给进程外插件，
+    # 因而这里是共享看板，不冒充“按账号隔离”；取消、改设置、登录和删除继续留在管理员区。
+    member_router = APIRouter()
+    # 成员共享目标的缓存：启动时不预取宿主数据，首次实际使用时读取。
+    member_libraries = None
 
-    @ingest_router.post("/ingest", operation_id=f"plugins.{PLUGIN_ID}.ingest",
-                        summary="入库接口（签名链接，供同机插件转发链接）")
-    async def ingest(body: IngestBody):
-        if not ctx.config.wecom_entry:
-            raise HTTPException(status_code=409, detail="插件设置里「企业微信发链接直接入库」是关的")
-        link = (body.link or "").strip()
-        if not link:
-            raise HTTPException(status_code=400, detail="link 不能为空")
-        batches=links.split_inputs(body.link)
-        if not batches or not all(api.parse_offline(value) or _looks_like_share(value) for value in batches):
-            raise HTTPException(status_code=400, detail="只认 115 分享链接 / 电驴 / 磁力链接")
-        submitted=[]
-        for link in batches:
-            submitted.append(await requests.submit(ctx,store,jobs,ops,body.model_copy(update={"link":link}),
-                user=body.user or "system-notify",lock=_submit_lock))
-        await store.set("wecom_last_hit",{"at":int(time.time()),"user":body.user,
-                        "links":len(submitted),"result":"已持久化受理"})
-        if len(submitted)==1:
-            return dict(submitted[0],accepted=True)
-        return {"accepted":True,"status":"started","requests":submitted}
+    async def member_library_ids():
+        nonlocal member_libraries
+        if member_libraries is None:
+            member_libraries = sorted(int(row["id"]) for row in await ops.call("library.list", {"scope": "visible"})
+                                      if row.get("id") is not None and row.get("viewer_access", True))
+        return member_libraries
 
-    routes.mount(ctx, ingest_router, zone="public")
+    @member_router.get("/member/status", operation_id=f"plugins.{PLUGIN_ID}.member.status",
+                       summary="成员入库入口与共享115账号状态（不含凭据和授权参数）")
+    async def member_status():
+        web = await _pan.web_login()
+        openapi = await _pan.open_login()
+        return {
+            "web_logged_in": bool(web),
+            "file_ops": "openapi" if openapi else ("web" if web else "none"),
+            "dry_run": bool(ctx.config.dry_run),
+            "offline_enabled": bool(ctx.config.offline_enabled),
+            "members_shared_queue": True,
+        }
+
+    @member_router.get("/member/board", operation_id=f"plugins.{PLUGIN_ID}.member.board",
+                       summary="成员共享入库看板（不展示管理员历史、原链接和提取码）")
+    async def member_board():
+        rows = []
+        for job_type in (requests.JOB, JOB_TRANSFER):
+            found = await ops.call("jobs.list", {"job_type": job_type, "limit": 100})
+            rows.extend((found.get("items") if isinstance(found, dict) else found) or [])
+        visible = []
+        for job in rows:
+            if job.get("job_type") not in (requests.JOB, JOB_TRANSFER):
+                continue
+            ref = board.ref_of(job)
+            original = await store.get("input:" + ref, default={}) if ref else None
+            if not original or original.get("user") != "member":
+                continue
+            checkpoint = await store.get("request-state:" + ref, default={}) or {}
+            if job.get("id") in (checkpoint.get("member_dismissed") or []):
+                job["dismissed_at"] = job.get("dismissed_at") or job.get("updated_at")
+            if job.get("job_type") == JOB_TRANSFER and job.get("status") == "succeeded":
+                result = await store.get("request-result:" + ref, default={}) or {}
+                job["result"] = {key: result.get(key) for key in (
+                    "title", "request_ref", "status", "message", "library_id", "library_name",
+                    "media_item_id", "inventory_verified") if result.get(key) is not None}
+            visible.append(job)
+        feed = board.build_feed(visible)
+        # 服务端再裁剪一遍：即使宿主任务字段增加，也不把输入、内部计划或删除信息带给成员。
+        for group in ("inbox", "live", "recent", "attention"):
+            feed[group] = [{key: row.get(key) for key in (
+                "job_id", "job_type", "ref", "title", "status", "phase", "phase_label",
+                "message", "percent", "current", "total", "library_name", "library_id",
+                "media_item_id", "inventory_verified", "created_at", "updated_at", "finished_at",
+                "candidates")} for row in feed[group]]
+        return feed
+
+    @member_router.post("/member/plan", operation_id=f"plugins.{PLUGIN_ID}.member.plan",
+                        summary="成员预演115链接：识别与库存比较，不修改网盘")
+    async def member_plan(body: PlanBody):
+        return board.member_plan_view(await preview_plan(
+            ctx, body.model_copy(update={"member_access": True, "visible_library_ids": await member_library_ids()})))
+
+    @member_router.post("/member/apply", operation_id=f"plugins.{PLUGIN_ID}.member.apply",
+                        summary="成员提交115/磁力/电驴链接到共享入库队列")
+    async def member_apply(body: ApplyBody):
+        if not body.yes:
+            return {"status": "preview", "plan": board.member_plan_view(await preview_plan(
+                ctx, body.model_copy(update={"member_access": True, "visible_library_ids": await member_library_ids()}))),
+                    "message": "这是预演，没有执行转存"}
+        submitted = []
+        for link in links.split_inputs(body.link):
+            submitted.append(await requests.submit(
+                ctx, store, jobs, ops, body.model_copy(update={"link": link, "notify": False, "member_access": True, "visible_library_ids": await member_library_ids()}),
+                user="member", lock=_submit_lock))
+        return submitted[0] if len(submitted) == 1 else {
+            "status": "started", "requests": submitted,
+            "message": f"已持久化接收 {len(submitted)} 批链接，各批独立处理"}
+
+    @member_router.post("/member/resume", operation_id=f"plugins.{PLUGIN_ID}.member.resume",
+                        summary="成员为共享队列中失败的任务确认作品，或从检查点续跑")
+    async def member_resume(body: ResumeBody):
+        state = await ops.call("jobs.show", {"job_id": body.job_id})
+        ref = board.ref_of(state)
+        original = await store.get("input:" + ref, default={}) if ref else None
+        if not original or original.get("user") != "member":
+            raise HTTPException(404, "找不到这条成员入库请求")
+        merged = {**original, **{key: value for key, value in body.model_dump(exclude={"job_id"}).items() if value is not None},
+                  "member_access": True, "visible_library_ids": await member_library_ids()}
+        return await resume(ResumeBody.model_validate({key: value for key, value in merged.items()
+                                                       if key in ResumeBody.model_fields}))
+
+    @member_router.post("/member/search-title", operation_id=f"plugins.{PLUGIN_ID}.member.search-title",
+                        summary="仅搜索TMDB影视作品供入库识别；不搜索站点或种子")
+    async def member_search_title(body: MemberTitleSearchBody):
+        found = await ops.call("search.titles", {
+            "query": body.query.strip(), "provider": "tmdb", "save_history": False})
+        return {"titles": [row for row in (found.get("titles") or [])
+                           if row.get("media_type") == body.kind], "providers": found.get("providers") or []}
+
+    @member_router.post("/member/dismiss", operation_id=f"plugins.{PLUGIN_ID}.member.dismiss",
+                        summary="成员在自己的共享看板中忽略失败提示，不删除任务或文件")
+    async def member_dismiss(body: MemberDismissBody):
+        state = await ops.call("jobs.show", {"job_id": body.job_id})
+        ref = board.ref_of(state)
+        original = await store.get("input:" + ref, default={}) if ref else None
+        if not original or original.get("user") != "member":
+            raise HTTPException(404, "找不到这条成员入库请求")
+        saved = await store.get("request-state:" + ref, default={}) or {}
+        dismissed = list(saved.get("member_dismissed") or [])
+        if body.job_id not in dismissed:
+            dismissed.append(body.job_id)
+        saved["member_dismissed"] = dismissed[-50:]
+        await store.set("request-state:" + ref, saved, secret=True)
+        return {"dismissed": True}
+
+    routes.mount(ctx, member_router, zone="member")
     ctx.logger.info(
         "%s 已加载（网页登录 %s，OpenAPI %s）",
         PLUGIN_ID,

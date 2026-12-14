@@ -333,6 +333,35 @@ class Pipeline(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(pan.deletes,[])
         self.assertEqual(pan.files["staging"][0].name,"unknown.srt")
 
+    async def test_small_ad_leftovers_cleaned_after_video_moved(self):
+        # 种子自带的广告小文件（几百 KB）不应该让整个批次永远停在“暂存非空”。
+        pipeline,pan,ops,store,context=self.setup_flow()
+        pan.sources.append(api.Entry("88","【广告】.MP4",False,296080))
+        pan.sources.append(api.Entry("89","【广告】.MKV",False,636976))
+        pan.sources.append(api.Entry("90","【广告】.DOC",False,296080))
+        result=await pipeline.run()
+        self.assertTrue(result["inventory_verified"])
+        self.assertIn("staging",pan.deletes)
+        self.assertEqual(result["staging_cleanup"]["status"],"absent")
+        self.assertEqual(sorted(result["staging_cleanup"]["discarded_files"]),
+                         ["【广告】.DOC","【广告】.MKV","【广告】.MP4"])
+
+    async def test_real_video_leftover_blocks_cleanup(self):
+        # 体积正常的视频还在暂存里，绝不能连目录一起删。
+        pipeline,pan,ops,store,context=self.setup_flow()
+        pan.sources.append(api.Entry("88","别的正片.2026.2160p.mkv",False,30*1024*1024*1024))
+        result=await pipeline.run()
+        self.assertEqual(pan.deletes,[])
+        self.assertEqual(result["staging_cleanup"]["status"],"retained")
+        self.assertIn("别的正片.2026.2160p.mkv",result["staging_cleanup"]["kept_files"])
+
+    async def test_disc_image_leftover_blocks_cleanup(self):
+        pipeline,pan,ops,store,context=self.setup_flow()
+        pan.sources.append(api.Entry("88","正片.iso",False,40*1024*1024*1024))
+        result=await pipeline.run()
+        self.assertEqual(pan.deletes,[])
+        self.assertEqual(result["staging_cleanup"]["status"],"retained")
+
     async def test_stock_improved_while_queued_skips_transfer(self):
         pipeline,pan,ops,store,context=self.setup_flow()
         ops.old=[{"file_id":9,"remote_path":"old","size":200,"season":1,"episode":1,"missing":False}]
@@ -528,6 +557,52 @@ class Offline(unittest.IsolatedAsyncioTestCase):
             await pipeline.run()
         self.assertEqual(pan.moves,0)
 
+    async def test_multi_file_torrent_folder_claimed(self):
+        # 磁力/种子含多个文件时，115 把整包落成一个目录，delete_file_id 是目录编号。
+        # 要能从该目录里认出正片（视频、体积最大），不能被广告文件卡住或误认。
+        pl=plan(source="magnet")
+        item=pl["items"][0]
+        pan=Pan()
+        pan.tasks=[{"info_hash":item["info_hash"],"status":2,"delete_file_id":"900","wp_path_id":"staging"}]
+        junk=[api.Entry("1002","【广告】.MP4",False,296080),api.Entry("1003","【广告】.MKV",False,636976),
+              api.Entry("1004","【广告】.DOC",False,296080)]
+        video=api.Entry("1001","V.2026.2160p.HQ.WEB-DL.H265.HDR.60fps.DTS5.1.2Audio-DreamHD.mkv",False,31_271_395_891)
+        for e in junk+[video]: e.parent_id="900"
+        pan.files["staging"]=[api.Entry("900","空枪.DreamHD",True,0)]
+        pan.files["900"]=junk+[video]
+        pan.sources=[]   # 已经下完，不会再有新文件落地
+        ops=Ops();ops.pan=pan
+        ctx=SimpleNamespace(logger=logging.getLogger("test"))
+        pipeline=f.Flow(ctx,pan,ops,Store(),Context(),pl,existing=ops.inventory,
+                        wait_seconds=0,scan_seconds=1,cloud_max_seconds=0)
+        result=await pipeline.run()
+        self.assertTrue(result["inventory_verified"])
+        self.assertEqual(len(result["moved"]),1)
+        self.assertEqual(result["moved"][0]["size"],31_271_395_891)
+        self.assertTrue(result["moved"][0]["name"].endswith(".mkv"))
+
+    async def test_offline_folder_from_other_batch_not_claimed(self):
+        pl=plan(source="magnet")
+        item=pl["items"][0]
+        pan=Pan()
+        pan.tasks=[{"info_hash":item["info_hash"],"status":2,"delete_file_id":"900","wp_path_id":"staging"}]
+        video=api.Entry("1001","故事.2026.2160p.mkv",False,3000)
+        video.parent_id="900"
+        pan.files["staging"]=[api.Entry("900","别的批次",True,0)]
+        pan.files["900"]=[video]
+        pan.sources=[]
+        ops=Ops();ops.pan=pan
+        pipeline=f.Flow(SimpleNamespace(logger=logging.getLogger("test")),pan,ops,Store(),Context(),pl,
+                        existing=ops.inventory,wait_seconds=0,scan_seconds=1,cloud_max_seconds=0)
+        # dir1 在暂存目录下，可认领；换成不存在于本批暂存的编号则不能认领。
+        entry,task=f.offline_entry(item,{item["info_hash"]:pan.tasks[0]},
+                                    [video],[], "staging", {"900":"staging"})
+        self.assertEqual(entry.remote_id,"1001")
+        # 该目录不在本批暂存树下（属于别的批次）时不认领，避免把别人的文件搬进本库。
+        entry,task=f.offline_entry(item,{item["info_hash"]:pan.tasks[0]},
+                                    [video],[], "staging", {"900":"other-batch"})
+        self.assertIsNone(entry)
+
     async def test_offline_failure_reported_not_silently_waited(self):
         pipeline,pan,ops,pl=self.setup_offline()
         pan.tasks[0].update(status=-1,err_code=1)
@@ -665,6 +740,49 @@ class Requests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(JobRetry):await runner.handle(Context(),{"request_ref":"r"})
 
 
+class BatchStagingCleanup(unittest.IsolatedAsyncioTestCase):
+    def create_pan(self):
+        pan=Pan()
+        pan.files["root"]=[api.Entry("holder",".p115-import",True),api.Entry("movie","电影",True)]
+        pan.files["holder"]=[api.Entry("batch1","batch-1",True),api.Entry("batch2","batch-2",True)]
+        return pan
+
+    async def test_finished_batch_removed_with_ad_leftovers(self):
+        pan=self.create_pan()
+        pan.files["batch1"]=[api.Entry("900","【广告】.MP4",False,296080)]
+        pan.files["batch2"]=[api.Entry("901","正片.2026.2160p.mkv",False,30*1024**3)]
+        result=await f.cleanup_staging_batches(pan,"root")
+        self.assertNotIn("batch1",pan.files)
+        self.assertIn("batch2",pan.files)
+        self.assertEqual(result["status"],"retained")
+        self.assertEqual(result["batches_cleared"],["batch-1"])
+        self.assertEqual(result["discarded_files"],["【广告】.MP4"])
+
+    async def test_batch_with_subtitle_is_never_touched(self):
+        # 字幕虽小但可能是有价值的文件，留着就必须整批不动。
+        pan=self.create_pan()
+        pan.files["batch1"]=[api.Entry("900","【广告】.MP4",False,296080),
+                             api.Entry("901","正片.srt",False,20000)]
+        pan.files["batch2"]=[]
+        result=await f.cleanup_staging_batches(pan,"root")
+        self.assertIn("batch1",pan.files)
+        self.assertNotIn("batch2",pan.files)
+        self.assertEqual(result["status"],"retained")
+        self.assertEqual([k["name"] for k in result["kept_batches"]],["batch-1"])
+
+    async def test_busy_batch_skipped_even_without_content(self):
+        # 云下载还在往这个暂存目录写，即使现在看着是空的也不能删。
+        pan=self.create_pan()
+        pan.files["batch1"]=[]
+        pan.files["batch2"]=[]
+        async def busy(cid):
+            return cid=="batch1"
+        result=await f.cleanup_staging_batches(pan,"root",busy=busy)
+        self.assertIn("batch1",pan.files)
+        self.assertNotIn("batch2",pan.files)
+        self.assertEqual(result["status"],"retained")
+
+
 class EmptyHolderCleanup(unittest.IsolatedAsyncioTestCase):
     def create_pan(self):
         pan=Pan()
@@ -797,10 +915,19 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
             inputs=[v for k,v in store.data.items() if k.startswith("input:")]
             self.assertEqual(next(v for v in inputs if v["link"].endswith("/def"))["user"],"system-notify")
             self.assertEqual(next(v for v in inputs if "abc" in v["link"])["user"],"")
-            ingest=next(route.endpoint for route in captured["routes"] if route.path=="/ingest")
-            await ingest(p.IngestBody(link="https://115.com/s/ghi"))
-            inputs=[v for k,v in store.data.items() if k.startswith("input:")]
-            self.assertEqual(next(v for v in inputs if v["link"].endswith("/ghi"))["user"],"system-notify")
+            self.assertFalse(any(route.path in ("/ingest", "/wecom/ingest-url")
+                                 for route in captured["routes"]))
+            self.assertFalse(any("wecom" in (route.operation_id or "")
+                                 for route in captured["routes"]))
+            status_endpoint=next(route.endpoint for route in captured["routes"] if route.path=="/status")
+            fake_pan=SimpleNamespace(web_login=AsyncMock(return_value={"app":"harmony"}),
+                                     open_login=AsyncMock(return_value={"app_id":"123"}),
+                                     account_name=AsyncMock(return_value="测试账号"))
+            with patch.object(p,"get_pan",return_value=fake_pan):
+                status=await status_endpoint()
+            self.assertEqual(status["notification_delivery"],"system")
+            self.assertTrue(status["web_logged_in"])
+            self.assertFalse(any(key.startswith("wecom") for key in status))
             await store.set("input:r-test", {"user":"system-notify"}, secret=True)
             await store.set("transfer:r-test", {"request_ref":"r-test", "kind":"tv", "tmdb_id":123}, secret=True)
             transfer = next(reg.handler for name,reg in captured["jobs"] if name == p.JOB_TRANSFER)

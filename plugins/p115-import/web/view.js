@@ -69,8 +69,9 @@ function taskHtml(row, expanded = false) {
     + '</span><span class="task-time">' + esc(uiFn("fmtTime")(row.finished_at || row.updated_at || row.created_at))
     + '</span></span>' + icon("arrow", "task-chevron") + '</button>';
   const quick = [];
+  const isMember = typeof window !== "undefined" && window.p115MemberView === true;
   if (needsChoice && ["blocked", "failed"].includes(row.status)) quick.push('<button class="chip confirm-title" data-search-job="' + id + '">确认作品</button>');
-  if (uiFn("canCancel")(row)) quick.push('<button class="chip ghost danger" data-cancel="' + id + '">取消</button>');
+  if (!isMember && uiFn("canCancel")(row)) quick.push('<button class="chip ghost danger" data-cancel="' + id + '">取消</button>');
   if (quick.length) html += '<div class="quick-actions">' + quick.join("") + '</div>';
   html += '</div><div class="task-details" id="' + esc(detailId) + '"' + (expanded ? '' : ' hidden') + '>';
   if (row.message) html += '<div class="msg">' + esc(row.message) + '</div>';
@@ -84,12 +85,12 @@ function taskHtml(row, expanded = false) {
     if (row.library_id) links.push('<a href="/library/' + encodeURIComponent(row.library_id) + '/item/' + encodeURIComponent(row.media_item_id) + '" target="_top">媒体库 ↗</a>');
     links.push('<a href="/play/' + encodeURIComponent(row.media_item_id) + '" target="_top">播放</a>');
   }
-  links.push('<a href="/tasks" target="_top">任务详情 ↗</a>');
+  if (!isMember) links.push('<a href="/tasks" target="_top">任务详情 ↗</a>');
   if (needsChoice) links.push('<button class="chip" data-search-job="' + id + '">搜索 TMDB</button>');
-  if (row.job_type === "p115-import:transfer" && row.status === "succeeded" && row.inventory_verified && row.pending_delete_count > 0) {
+  if (!isMember && row.job_type === "p115-import:transfer" && row.status === "succeeded" && row.inventory_verified && row.pending_delete_count > 0) {
     links.push('<button class="chip danger" data-cleanup-old="' + id + '">预览清理旧文件（' + Number(row.pending_delete_count) + '）</button>');
   }
-  if (retryable) links.push('<button class="chip" data-retry="' + id + '">' + (row.status === 'cancelled' ? '重新继续' : '重试') + '</button>');
+  if (retryable && (!isMember || row.job_type === "p115-import:request")) links.push('<button class="chip" data-retry="' + id + '">' + (row.status === 'cancelled' ? '重新继续' : '重试') + '</button>');
   if (row.status === 'failed') links.push('<button class="chip ghost" data-dismiss="' + id + '">忽略</button>');
   html += '<div class="detail-actions">' + links.join("") + '</div>';
   // 已取消的历史仅保留必要操作，不把旧候选继续铺在首页。

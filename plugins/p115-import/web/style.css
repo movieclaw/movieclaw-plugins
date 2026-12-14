@@ -73,6 +73,15 @@ textarea::placeholder { color: var(--muted); opacity: .8; }
 input[type=checkbox] { margin: 0; accent-color: var(--accent); }
 .composer-submit .ghost { font-size: 12px; color: var(--muted); }
 #input-hint:not(:empty) { padding: 0 22px 12px; color: var(--mc-warn, #d9b475); font-size: 12px; }
+#input-hint.ready { color: var(--mc-ok, #69c69f); }
+#input-hint.busy { color: var(--muted); }
+#btn-submit { min-width: 128px; min-height: 38px; border-radius: 9px;
+  color: #747b86; background: #15181d; border: 1px solid #242932;
+  box-shadow: none; font-weight: 600; letter-spacing: 0; }
+#btn-submit.is-ready { color: #d5e4ff; background: #243754; border-color: #385277;
+  box-shadow: none; }
+#btn-submit.is-ready:hover { color: #fff; background: #2b4264; border-color: #5276a6; filter: none; }
+#btn-submit:disabled { color: #747b86; background: #15181d; border-color: #242932; opacity: .65; }
 #preview:not(:empty) { padding: 0 20px 20px; }
 .preview-card { padding: 16px; margin-top: 6px; background: var(--hover); border-radius: 10px; }
 .preview-card > .row:first-child { margin-bottom: 6px; }
@@ -232,3 +241,8 @@ dialog h2 { font-size: 18px; }
   .settings-body { padding: 0 12px 14px; }
   .settings-actions > span { flex-basis: 100%; }
 }
+/* 成员模式隐藏管理员控件；所有管理员接口仍由宿主在后端单独鉴权。 */
+body.member-view .admin-only,
+body.member-view #settings-panel,
+body.member-view #maintenance,
+body.member-view #cleanup-old-dialog { display: none !important; }
