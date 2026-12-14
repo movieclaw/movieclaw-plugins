@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "generated_at": "2026-12-14T04:28:44Z",
+  "generated_at": "2026-12-14T04:30:06Z",
   "signed": true,
   "key_id": "catalog-1",
   "repository": "https://github.com/movieclaw/movieclaw-plugins",
@@ -1630,7 +1630,7 @@
       "id": "p115-import",
       "name": "115 分享转存入库",
       "summary": "115 分享 / ed2k 转存入库：复用原生识别分库与批次季集，转存后范围扫描核验，带看板。",
-      "description": "适配 MovieClaw v0.44：链接持久受理、复用原生识别/分库/命名/季集仲裁，转存后仅扫描本次作品网盘目录并逐文件核验。命名与显示语言分离；网页批量异名改名、按目标目录分组批量移动，分块后按文件编号核验并保存逐文件检查点；短查询自适应节流。保持同集体积最大规则，旧文件先保留，预览具体路径并独立确认后才清理。支持取消、检查点续跑、候选确认与空暂存清理；侧栏提供115入库工作台。",
+      "description": "适配 MovieClaw v0.44：链接持久受理、复用原生识别/分库/命名/季集仲裁，转存后仅扫描本次作品网盘目录并逐文件核验。支持管理员工作台与成员共享入库：成员仅可预演、提交、确认作品和查看共享进度，原链接加密保存；账号登录、全局设置、取消、维护及删除旧文件仍仅管理员可用。",
       "category": "library",
       "author": {
         "name": "zzj6666",
@@ -1649,9 +1649,73 @@
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=p115-import",
       "downloads": 29,
-      "latest": "0.4.14",
-      "latest_stable": "0.4.14",
+      "latest": "0.5.4",
+      "latest_stable": "0.5.4",
       "versions": [
+        {
+          "version": "0.5.4",
+          "prerelease": false,
+          "released_at": "2026-12-14T04:30:06Z",
+          "yanked": null,
+          "notes": "- 支持把「115 转存」网页开放给登录成员：成员可提交 115 分享、磁力及电驴链接，预演识别与库存结果、搜索确认 TMDB 作品、续跑失败请求并查看共享进度。\n- 成员使用管理员已登录的 115 账号和共享入库队列；共享队列中的片名与进度对成员可见，不是逐人私密的独立网盘或任务空间。原链接、提取码与检查点仍加密保存，不向成员页面展示原链接或管理员历史。\n- 账号登录、AppID、全局设置、取消任务、暂存维护及旧文件删除继续仅管理员可用。成员作品搜索只调用 TMDB，不开放 PT 搜索；新增宿主操作权限 `search.titles`。\n- 成员预演只返回展示所需的识别、文件与目标库信息，不带网盘目录编号、转存参数或旧文件清单；成员任务操作校验插件内部归属，匿名磁力暂存及续跑同样检查共享目标库。\n- 成员通知在共享页面内呈现，不通过管理员通知广播；管理员原有通知逻辑保持不变。\n- 提交框补齐粘贴、失焦、输入法、自动填充与低频值核对；识别到链接后明确提示并启用按钮，提交期间防止重复点击。\n- 支持纯分享码 / 分享码-提取码及常见 115 链接格式；提交按钮使用适配深色页面的深灰蓝底、浅蓝字与细边框，禁用与可提交状态明确区分。\n",
+          "changelog_url": "https://github.com/movieclaw/movieclaw-plugins/releases/tag/p115-import-v0.5.4",
+          "source_url": "https://github.com/movieclaw/movieclaw-plugins/tree/p115-import-v0.5.4/plugins/p115-import",
+          "readme": {
+            "url": "https://raw.githubusercontent.com/movieclaw/movieclaw-plugins/p115-import-v0.5.4/plugins/p115-import/README.md",
+            "sha256": "f68b8730312e3af223c9732ee3d5a77734a7868e9b603eb5cf164dcb35a9a016",
+            "size": 4817
+          },
+          "runtime": "process",
+          "sdk": "^1.1",
+          "requires": {
+            "host-ops": "^1.0",
+            "plugin-data": "^1.0",
+            "plugin-files": "^1.0",
+            "plugin-routes": "^1.0",
+            "plugin-jobs": "^1.0",
+            "plugin-events": "^1.0",
+            "job-handlers": "^1.1"
+          },
+          "platforms": [
+            "any"
+          ],
+          "permissions": {
+            "operations": [
+              "dl.resolve-target",
+              "discover.get-title-details",
+              "search.titles",
+              "library.list",
+              "library.items.get",
+              "library.scan.start",
+              "library.items.delete-file",
+              "jobs.show",
+              "jobs.list",
+              "jobs.retry",
+              "jobs.cancel",
+              "scrape.show"
+            ],
+            "paths": [
+              {
+                "path": "/app/models/torrent-ner",
+                "mode": "read"
+              }
+            ],
+            "network": true,
+            "callbacks": [],
+            "events": []
+          },
+          "web": true,
+          "dependencies": null,
+          "artifacts": [
+            {
+              "platform": "any",
+              "filename": "p115-import-0.5.4.mcplugin",
+              "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/p115-import-v0.5.4/p115-import-0.5.4.mcplugin",
+              "sha256": "7a48904fad8b1ebfaa4b02d10cebc67c4b74bfff7983d84a060211bf06fefadb",
+              "size": 179893
+            }
+          ]
+        },
         {
           "version": "0.4.14",
           "prerelease": false,
