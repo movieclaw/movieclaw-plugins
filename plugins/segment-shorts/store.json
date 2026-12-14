@@ -1,0 +1,9 @@
+{
+  "author": "Migflyway",
+  "author_url": "https://github.com/Migflyway",
+  "license": "MIT",
+  "origin": "official",
+  "summary": "全站 Apple TV / tvOS 视觉语言，含深黑磨砂材质、中性控件与媒体库顶部预切片段沉浸首屏。",
+  "category": "library",
+  "icon": "icon.svg"
+}
