@@ -259,3 +259,36 @@ html.native-page .discovery-modes{display:grid}
 body.workspace-ready.wall-immersive .wall-column .wall-poster>img{object-fit:contain}
 .wall-fullscreen-rating{display:none}body.wall-immersive .wall-fullscreen-rating{display:inline}
 body.workspace-ready:not(.wall-immersive) .wall-quick-toggle{left:auto;right:6px}
+
+/* 0.2.2：次级筛选也保留44px触控目标，外壳增高交由现有视口测量扣除。 */
+.workspace-view-controls,.workspace-heading>div {min-width:0}
+.workspace-settings .shelf-heading {gap:16px}.workspace-settings .shelf-heading .button {min-width:44px;min-height:44px;flex-shrink:0}
+.workspace-settings label,.workspace-tool-buttons .button {overflow-wrap:anywhere}
+.workspace-settings :is(input,select) {font-variant-numeric:tabular-nums}
+:where(.button,.discovery-modes button,.recommendation-tabs button,.platform-index button):focus-visible {outline:2px solid var(--text);outline-offset:3px}
+@media(max-width:767px) {
+  .workspace-toolbar {height:146px;grid-template-rows:48px 44px 20px;gap:6px}
+  .workspace-secondary,.workspace-view-secondary {height:44px}
+  .workspace-secondary :is(.recommendation-tabs button,.platform-index button,.preset-shortcut-list .button,.wall-preset-shortcuts>button),.workspace-secondary .wall-preset-shortcuts {min-height:44px}
+  .workspace-primary .segmented button {min-height:44px}
+  .workspace-primary .theater-toolbar select {height:44px;font-size:13px}
+  .workspace-view-secondary {scroll-padding-inline:8px;overscroll-behavior-x:contain;scrollbar-width:thin}
+  .workspace-secondary .recommendation-tabs button {font-size:13px;padding-inline:14px}
+  .workspace-view-status,.workspace-view-status>* {font-size:12px!important;line-height:20px!important;height:20px}
+  .workspace-heading h1,.workspace-heading h2 {font-size:24px}
+  .workspace-settings {max-height:calc(100dvh - 16px);padding-bottom:max(24px,env(safe-area-inset-bottom))}
+  .workspace-settings .shelf-heading {min-height:56px}.workspace-phone-controls label {font-size:13px}
+  .workspace-tool-buttons .button,.workspace-settings .wall-learning .button {min-height:44px;font-size:13px}
+}
+
+@media(max-width:767px) and (max-height:500px) {
+ .workspace-toolbar {height:130px;padding-block:8px;grid-template-rows:44px 44px 18px;gap:4px}
+ .workspace-view-status,.workspace-view-status>* {height:18px;line-height:18px!important}
+}
+
+/* 宿主的 surface-inset 可能为半透明白色，不能充当实色按钮的反色文字。
+   按宿主已同步的 color-scheme 选不透明底色，同时供选中筛选与弹窗使用。 */
+html.native-page {--bg:var(--mc-bg,#080808)}
+@supports (color:light-dark(#fff,#080808)) {
+ html.native-page {--bg:var(--mc-bg,light-dark(#fff,#080808))}
+}

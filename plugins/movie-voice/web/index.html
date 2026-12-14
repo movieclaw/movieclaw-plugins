@@ -1,7 +1,10 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'"><title>寻映 · MovieClaw</title><link rel="icon" type="image/svg+xml" href="/api/v1/plugins/movie-voice/web/brand.svg"><link rel="stylesheet" href="/api/v1/plugins/movie-voice/web/style.css"><script type="module" src="/api/v1/plugins/movie-voice/web/app.mjs"></script></head>
-<body><main><header><div class="page-title"><span class="page-icon" aria-hidden="true"><img src="/api/v1/plugins/movie-voice/web/brand.svg" alt="" width="48" height="48"></span><div><h1>寻映</h1><p>配合「找电影」快捷指令，确认后观看或订阅。</p></div></div><div class="page-meta"><span class="pill">v0.2.1</span><span class="pill">仅管理员</span></div></header>
-<section id="shortcut-setup" class="setup" aria-labelledby="setup-title">
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'"><title>寻映 · MovieClaw</title><link rel="icon" type="image/svg+xml" href="/api/v1/plugins/movie-voice/web/brand.svg"><script src="/api/v1/plugins/movie-voice/web/theme.js"></script><link rel="stylesheet" href="/api/v1/plugins/movie-voice/web/style.css"><script type="module" src="/api/v1/plugins/movie-voice/web/app.mjs"></script></head>
+<body><main><header><div class="page-title"><span class="page-icon" aria-hidden="true"><img src="/api/v1/plugins/movie-voice/web/brand.svg" alt="" width="48" height="48"></span><div><h1>寻映</h1><p>配合「找电影」快捷指令，确认后观看或订阅。</p></div></div><div class="page-meta"><span class="pill">v0.2.2</span><span class="pill">仅管理员</span></div></header>
+<section class="intro" aria-labelledby="search-title"><p class="eyebrow">从一个片名开始</p><h2 id="search-title">今天，想看什么？</h2><p>同时搜索电影与电视剧，核对类型、海报和年份后观看或订阅；剧集订阅需选择季数。</p></section>
+<form id="search"><label class="sr" for="query">片名，可加年份</label><input id="query" name="q" type="search" maxlength="180" placeholder="例如：沙丘 2021" required autocomplete="off"><button type="submit">找电影</button></form>
+<p id="status" role="status" aria-live="polite">可以输入中文名、原名或片名加年份。</p><div id="warnings"></div><section id="results" class="grid" aria-label="影片候选"></section>
+<details id="shortcut-setup" class="setup"><summary class="setup-summary"><span><strong>快捷指令与服务器配置</strong><span>首次使用或更换设备时展开</span></span><span class="setup-indicator" aria-hidden="true">＋</span></summary><div class="setup-body">
 <div class="setup-heading"><div><h2 id="setup-title">快捷指令配置</h2><p>个人版添加后直接使用；通用分享版填写一次服务器链接。</p></div></div>
 <div class="setup-grid">
 <aside class="setup-install" aria-labelledby="install-title">
@@ -33,10 +36,7 @@
 <p class="note">没有安装 MovieClaw App 时，可使用结果中的网页入口观看；使用 App 观看通知时，请登录同一账号并允许通知。</p>
 </div>
 </div>
-</section>
-<section class="intro"><h2>搜索影片</h2><p>同时搜索电影与电视剧，核对类型、海报和年份后观看或订阅；剧集订阅需选择季数。</p></section>
-<form id="search"><label class="sr" for="query">片名，可加年份</label><input id="query" name="q" type="search" maxlength="180" placeholder="例如：沙丘 2021" required autocomplete="off"><button type="submit">找电影</button></form>
-<p id="status" role="status" aria-live="polite">可以输入中文名、原名或片名加年份。</p><div id="warnings"></div><section id="results" class="grid" aria-label="影片候选"></section>
+</div></details>
 <footer>搜索与订阅使用你当前的 MovieClaw 账号。确认前不会创建订阅。</footer></main>
-<dialog id="detail"><button id="close" class="close" aria-label="关闭详情">×</button><div id="detail-content"></div></dialog>
+<dialog id="detail" aria-labelledby="detail-title"><div class="detail-heading"><h2 id="detail-title">影片详情</h2><button id="close" class="close" aria-label="关闭详情">×</button></div><div id="detail-content"></div></dialog>
 </body></html>
