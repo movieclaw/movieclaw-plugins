@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "generated_at": "2026-12-14T04:27:27Z",
+  "generated_at": "2026-12-14T04:28:44Z",
   "signed": true,
   "key_id": "catalog-1",
   "repository": "https://github.com/movieclaw/movieclaw-plugins",
@@ -1933,8 +1933,8 @@
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=platform-discovery",
       "downloads": 45,
-      "latest": "0.2.1",
-      "latest_stable": "0.2.1",
+      "latest": "0.2.2",
+      "latest_stable": "0.2.2",
       "versions": [
         {
           "version": "0.11.1",
@@ -2027,6 +2027,51 @@
               "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/platform-discovery-v0.11.0/platform-discovery-0.11.0.mcplugin",
               "sha256": "888f754774dd23fd6106a02ee95cf477a0f34d2ce8fe9a0589bf509937b5b37f",
               "size": 353091
+            }
+          ]
+        },
+        {
+          "version": "0.2.2",
+          "prerelease": false,
+          "released_at": "2026-12-14T04:28:44Z",
+          "yanked": null,
+          "notes": "- 修复宿主半透明主题下主按钮及选中筛选文字几乎不可见的问题，反色文字和弹窗底色改用与宿主配色模式一致的不透明颜色。\n\n- 整理手机工具栏：地区/平台/收藏方案的次级筛选保留 44px 点击范围，库选择更易读，状态行字号增加。\n- 优化更多设置、筛选弹窗的关闭按钮、长文本及底部安全区域；继续使用既有视口测量，保持海报比例和全屏行为。\n- 保留内部标识、权限、账号偏好、缓存和所有原配置。\n",
+          "changelog_url": "https://github.com/movieclaw/movieclaw-plugins/releases/tag/platform-discovery-v0.2.2",
+          "source_url": "https://github.com/movieclaw/movieclaw-plugins/tree/platform-discovery-v0.2.2/plugins/platform-discovery",
+          "readme": {
+            "url": "https://raw.githubusercontent.com/movieclaw/movieclaw-plugins/platform-discovery-v0.2.2/plugins/platform-discovery/README.md",
+            "sha256": "0c2c1396cfa97cda0008a9fe79a1fa3925fd75b4bf51356b1861e355b9224d0a",
+            "size": 13088
+          },
+          "runtime": "inline",
+          "sdk": "^1.0",
+          "requires": {
+            "host-ops": "^1.0",
+            "plugin-routes": "^1.0",
+            "plugin-data": "^1.0"
+          },
+          "platforms": [
+            "any"
+          ],
+          "permissions": {
+            "operations": [
+              "discover.get-title-details",
+              "discover.filter-titles"
+            ],
+            "paths": [],
+            "network": true,
+            "callbacks": [],
+            "events": []
+          },
+          "web": true,
+          "dependencies": null,
+          "artifacts": [
+            {
+              "platform": "any",
+              "filename": "platform-discovery-0.2.2.mcplugin",
+              "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/platform-discovery-v0.2.2/platform-discovery-0.2.2.mcplugin",
+              "sha256": "12efb523eddbfb9c87ccdf039b018751375005cdee5e90e0f3264870929b1cbb",
+              "size": 357702
             }
           ]
         },
