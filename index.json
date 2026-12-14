@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "generated_at": "2026-12-14T04:26:11Z",
+  "generated_at": "2026-12-14T04:27:27Z",
   "signed": true,
   "key_id": "catalog-1",
   "repository": "https://github.com/movieclaw/movieclaw-plugins",
@@ -2392,9 +2392,63 @@
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=pt-site-pack",
       "downloads": 100,
-      "latest": "0.2.1",
-      "latest_stable": "0.2.1",
+      "latest": "0.2.2",
+      "latest_stable": "0.2.2",
       "versions": [
+        {
+          "version": "0.2.2",
+          "prerelease": false,
+          "released_at": "2026-12-14T04:27:27Z",
+          "yanked": null,
+          "notes": "- 统一站点目录、总览、添加向导与账号维护的表面层级、按钮、表单和等宽统计数字，并补齐浅色主题回退。\n- 手机端四项导航采用两列布局，扩大逐站展开、操作与勾选范围，长说明自然换行，底部避开安全区域。\n- 保留全部站点账号、自定义适配、采集设置与维护计划/历史；不改变真实签到、验证或下载行为。\n",
+          "changelog_url": "https://github.com/movieclaw/movieclaw-plugins/releases/tag/pt-site-pack-v0.2.2",
+          "source_url": "https://github.com/movieclaw/movieclaw-plugins/tree/pt-site-pack-v0.2.2/plugins/pt-site-pack",
+          "readme": {
+            "url": "https://raw.githubusercontent.com/movieclaw/movieclaw-plugins/pt-site-pack-v0.2.2/plugins/pt-site-pack/README.md",
+            "sha256": "d097b7970b7d792e93ad76e9c05063310a60f1e652045b2afd8b1c2b584d6136",
+            "size": 17306
+          },
+          "runtime": "inline",
+          "sdk": "^1.0",
+          "requires": {
+            "agent": "^1.0",
+            "plugin-data": "^1.0",
+            "site-classes": "^1.0",
+            "site-data-packs": "^1.0",
+            "plugin-files": "^1.0",
+            "plugin-routes": "^1.0",
+            "host-ops": "^1.0"
+          },
+          "platforms": [
+            "any"
+          ],
+          "permissions": {
+            "operations": [
+              "site.catalog",
+              "site.list",
+              "site.stats",
+              "site.verify",
+              "search.torrents",
+              "dl.tasks",
+              "agent:none"
+            ],
+            "paths": [],
+            "network": true,
+            "callbacks": [],
+            "events": []
+          },
+          "web": true,
+          "dependencies": null,
+          "artifacts": [
+            {
+              "platform": "any",
+              "filename": "pt-site-pack-0.2.2.mcplugin",
+              "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/pt-site-pack-v0.2.2/pt-site-pack-0.2.2.mcplugin",
+              "sha256": "5f3e16aef7089a2dd670fd825ec11f992345d22dcef38762cae1309bf1bfae43",
+              "size": 445059
+            }
+          ]
+        },
         {
           "version": "0.2.1",
           "prerelease": false,
