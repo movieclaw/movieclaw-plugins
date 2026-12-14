@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "generated_at": "2026-12-14T04:23:52Z",
+  "generated_at": "2026-12-14T04:25:11Z",
   "signed": true,
   "key_id": "catalog-1",
   "repository": "https://github.com/movieclaw/movieclaw-plugins",
@@ -1215,9 +1215,60 @@
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=movie-voice",
       "downloads": 32,
-      "latest": "0.2.1",
-      "latest_stable": "0.2.1",
+      "latest": "0.2.2",
+      "latest_stable": "0.2.2",
       "versions": [
+        {
+          "version": "0.2.2",
+          "prerelease": false,
+          "released_at": "2026-12-14T04:25:11Z",
+          "yanked": null,
+          "notes": "- 搜索移至首屏，快捷指令与服务器配置改为可展开区域，保留全部原配置入口与授权流程。\n- 明暗主题跟随同源宿主的公开语义色；搜索输入、结果卡片、键盘焦点和详情弹窗统一层级，关闭按钮扩大至 44px，长内容在弹窗内滚动。\n- 保留原插件标识、权限、签名快捷指令、能力链接及配置数据。\n",
+          "changelog_url": "https://github.com/movieclaw/movieclaw-plugins/releases/tag/movie-voice-v0.2.2",
+          "source_url": "https://github.com/movieclaw/movieclaw-plugins/tree/movie-voice-v0.2.2/plugins/movie-voice",
+          "readme": {
+            "url": "https://raw.githubusercontent.com/movieclaw/movieclaw-plugins/movie-voice-v0.2.2/plugins/movie-voice/README.md",
+            "sha256": "ef89a4bbba112bf9f4480d727ed393a89f1bf9633ad374841cd4cd606777f8a5",
+            "size": 9606
+          },
+          "runtime": "process",
+          "sdk": "^1.0",
+          "requires": {
+            "agent": "^1.0",
+            "host-ops": "^1.0",
+            "plugin-routes": "^1.0",
+            "plugin-events": "^1.0",
+            "plugin-data": "^1.0"
+          },
+          "platforms": [
+            "any"
+          ],
+          "permissions": {
+            "operations": [
+              "agent:none",
+              "library.items.get",
+              "search.library",
+              "search.titles",
+              "discover.get-title-details",
+              "subscriptions.create"
+            ],
+            "paths": [],
+            "network": true,
+            "callbacks": [],
+            "events": []
+          },
+          "web": true,
+          "dependencies": null,
+          "artifacts": [
+            {
+              "platform": "any",
+              "filename": "movie-voice-0.2.2.mcplugin",
+              "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/movie-voice-v0.2.2/movie-voice-0.2.2.mcplugin",
+              "sha256": "095e13605cab58b471ae382a52d4e55b0d007d037d6aa30c6025c3b0b84e4eaf",
+              "size": 172780
+            }
+          ]
+        },
         {
           "version": "0.2.1",
           "prerelease": false,
