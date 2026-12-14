@@ -11,7 +11,6 @@ from unittest import mock
 import httpx
 from cloud_115.api import Api115
 from cloud_115.backend import TREE_PATH, Pan115
-
 from movieclaw_sdk import drives as dv
 from movieclaw_sdk import net
 
@@ -116,6 +115,36 @@ class BrowseTest(Base):
         self.assertEqual(len(tree.dir_ids), 3)
 
     @unittest.skipUnless(TREE_PATH, "宿主的 SDK 还不认整树列举的路径链（契约 1.6）")
+    async def test_list_files_returns_only_direct_files(self) -> None:
+        directory = str(self.fake.nodes[self.dune].parent)
+        listing = await self.backend.list_files(self.account, directory)
+        assert listing.path[-1].remote_id == directory
+        assert {file.remote_id for file in listing.files} == {str(self.dune), str(self.dune_srt)}
+        assert all(file.parent_id == directory for file in listing.files)
+        root = await self.backend.list_files(self.account, str(self.movies))
+        assert all(file.parent_id == str(self.movies) for file in root.files)
+        assert str(self.dune) not in {file.remote_id for file in root.files}
+
+    async def test_list_files_fills_only_its_own_missing_path(self) -> None:
+        directory = str(self.fake.nodes[self.dune].parent)
+        send = self.fake.transport()
+        calls = []
+
+        async def omit_path(request: httpx.Request) -> httpx.Response:
+            calls.append(request.url.params)
+            response = await send.handle_async_request(request)
+            if request.url.params.get("show_dir") == "0":
+                data = response.json()
+                data.pop("path", None)
+                return httpx.Response(200, json=data)
+            return response
+
+        backend = Pan115(Api115(httpx.MockTransport(omit_path)))
+        listing = await backend.list_files(self.account, directory)
+        assert listing.path[-1].remote_id == directory
+        assert [req["cid"] for req in calls] == [directory, directory]
+        assert [req["limit"] for req in calls][-1] == "1"
+
     async def test_list_tree_gives_the_listed_directory_path_without_extra_requests(self) -> None:
         # 宿主靠它算出子目录在挂着的文件夹之下的路径，操作动态就只列有变化的目录
         nolan = next(d for d in await self.backend.list_dir(self.account, str(self.movies)) if d.name == "诺兰 & 合集")
