@@ -100,7 +100,16 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(RuntimeError):
             await self.engine.drain(0)
         self.handler = lambda r: httpx.Response(
-            200, json=[{"movie": {"ids": {"tmdb": 1}}, "watched_at": iso_time(self.now)}]
+            200,
+            json=[
+                {
+                    "id": 3019,
+                    "action": "watch",
+                    "movie": {"ids": {"tmdb": 1}},
+                    "watched_at": iso_time(self.now),
+                }
+            ],
+            headers={"X-Pagination-Page-Count": "1"},
         )
         restarted = type(self.engine)(
             self.engine.store,
