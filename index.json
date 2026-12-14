@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "generated_at": "2026-12-14T04:32:46Z",
+  "generated_at": "2026-12-14T04:33:54Z",
   "signed": true,
   "key_id": "catalog-1",
   "repository": "https://github.com/movieclaw/movieclaw-plugins",
@@ -3510,6 +3510,102 @@
               "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/trakt-sync-v0.2.3/trakt-sync-0.2.3.mcplugin",
               "sha256": "90db9b49b7eb245140937fa7063ca9a0052908fdbbd323763d9be8651eee47ab",
               "size": 68808
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "trim-media",
+      "name": "飞牛影视",
+      "summary": "把飞牛影视接成 MovieClaw 的本地库，进度与片头片尾双向同步，带一页管理界面。",
+      "description": "把飞牛影视（fnOS Trim Media）当作 MovieClaw 的播放器与库伙伴：自动把飞牛上的库接成本地媒体库（飞牛挂了照常播）、观看进度双向同步、MovieClaw 识别的片头片尾写回飞牛。",
+      "category": "library",
+      "author": {
+        "name": "DongShull",
+        "url": "https://github.com/DongShull"
+      },
+      "homepage": "https://github.com/movieclaw/movieclaw-plugins/tree/main/plugins/trim-media",
+      "repository": "https://github.com/movieclaw/movieclaw-plugins/tree/main/plugins/trim-media",
+      "license": "MIT",
+      "origin": "official",
+      "icon": {
+        "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/catalog/trim-media-icon-b7590d4f5c65f6c2.svg",
+        "sha256": "b7590d4f5c65f6c2e95e2fb663cffcf2e8595d79d0185951889769099594c2fe",
+        "size": 1259
+      },
+      "screenshots": [],
+      "deprecated": null,
+      "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=trim-media",
+      "downloads": 0,
+      "latest": "0.2.3",
+      "latest_stable": "0.2.3",
+      "versions": [
+        {
+          "version": "0.2.3",
+          "prerelease": false,
+          "released_at": "2026-12-14T04:33:54Z",
+          "yanked": null,
+          "notes": "- 接入判定新增「认领」：本机已有把这些目录收进来的库（比如上一版插件建的库，\n  或 MovieClaw 自己的内置库）就直接认领，不重复建、不重新识别，条目与观看记录原样保留；\n- 修说明文案：根完全相同的时候不再误报「它的目录更大」。\n",
+          "changelog_url": "https://github.com/movieclaw/movieclaw-plugins/releases/tag/trim-media-v0.2.3",
+          "source_url": "https://github.com/movieclaw/movieclaw-plugins/tree/trim-media-v0.2.3/plugins/trim-media",
+          "readme": {
+            "url": "https://raw.githubusercontent.com/movieclaw/movieclaw-plugins/trim-media-v0.2.3/plugins/trim-media/README.md",
+            "sha256": "352ea1651be18c911abaf806d89f2b5c92645fe5dea44662d4f5d7db82d2ea56",
+            "size": 5299
+          },
+          "runtime": "process",
+          "sdk": "^1.0",
+          "requires": {
+            "plugin-data": "^1.0",
+            "plugin-files": "^1.0",
+            "plugin-routes": "^1.0",
+            "plugin-jobs": "^1.0",
+            "scheduled-tasks": "^1.1",
+            "host-ops": "^1.0",
+            "job-handlers": "^1.2",
+            "playback.progress": "^1.0",
+            "playback.stopped": "^1.1",
+            "playback.completed": "^1.1",
+            "library.segments.updated": "^1.0"
+          },
+          "platforms": [
+            "any"
+          ],
+          "permissions": {
+            "operations": [
+              "library.list",
+              "library.create",
+              "library.scan.start",
+              "library.items.list",
+              "library.items.segments",
+              "playback.sync.catalog",
+              "playback.sync.state",
+              "members.list"
+            ],
+            "paths": [
+              {
+                "path": "library",
+                "mode": "read"
+              }
+            ],
+            "network": true,
+            "callbacks": [],
+            "events": [
+              "playback.progress",
+              "playback.stopped",
+              "playback.completed"
+            ]
+          },
+          "web": true,
+          "dependencies": null,
+          "artifacts": [
+            {
+              "platform": "any",
+              "filename": "trim-media-0.2.3.mcplugin",
+              "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/trim-media-v0.2.3/trim-media-0.2.3.mcplugin",
+              "sha256": "a396fff779a678616975c3483955c64227ac381384b869627f58a4d27cf33f4d",
+              "size": 75329
             }
           ]
         }
