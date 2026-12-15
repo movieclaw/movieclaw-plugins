@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.0
+
+- Mark a movie or episode watched on Trakt only when MovieClaw completes it under the member's own rule, such as a percentage or the end credits. Playback that stops short of that, including a stop above Trakt's 80% scrobble threshold, a late redelivered stop or a start inferred from progress, now saves progress only and never adds history.
+
 ## 0.5.3
 
 - Share confirmed outgoing history IDs with foreground and background imports, retain unresolved acknowledgements across delayed reads, and respect Retry-After without resending a successful write. Preserve independent viewings when a lost response leaves the origin unproven.
