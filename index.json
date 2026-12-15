@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "generated_at": "2026-12-15T02:27:06Z",
+  "generated_at": "2026-12-15T02:28:24Z",
   "signed": true,
   "key_id": "catalog-1",
   "repository": "https://github.com/movieclaw/movieclaw-plugins",
@@ -746,9 +746,228 @@
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=cloud-123",
       "downloads": 19,
-      "latest": "0.1.0-beta.10",
-      "latest_stable": null,
+      "latest": "1.0.0",
+      "latest_stable": "1.0.0",
       "versions": [
+        {
+          "version": "1.0.0",
+          "prerelease": false,
+          "released_at": "2026-12-15T02:28:24Z",
+          "yanked": null,
+          "notes": "- 发布 1.0.0 正式版本，保留 0.1.0-beta.10 的现有功能、依赖锁和权限。\n- 加入 123 云盘官网图标，保留原始像素及透明度，并记录图片来源。\n",
+          "changelog_url": "https://github.com/movieclaw/movieclaw-plugins/releases/tag/cloud-123-v1.0.0",
+          "source_url": "https://github.com/movieclaw/movieclaw-plugins/tree/cloud-123-v1.0.0/plugins/cloud-123",
+          "readme": {
+            "url": "https://raw.githubusercontent.com/movieclaw/movieclaw-plugins/cloud-123-v1.0.0/plugins/cloud-123/README.md",
+            "sha256": "8c3c16b6a40e49561133f261eb923dbbb6fde585d562985da0cad63135cac345",
+            "size": 7525
+          },
+          "runtime": "process",
+          "sdk": "^1.0",
+          "requires": {
+            "drive-backends": "^1.5",
+            "plugin-data": "^1.0"
+          },
+          "platforms": [
+            "any"
+          ],
+          "permissions": {
+            "operations": [],
+            "paths": [],
+            "network": true,
+            "callbacks": [],
+            "events": []
+          },
+          "web": false,
+          "dependencies": {
+            "lock": {
+              "url": "https://raw.githubusercontent.com/movieclaw/movieclaw-plugins/cloud-123-v1.0.0/plugins/cloud-123/requirements.lock",
+              "sha256": "7dfcb49bb6971eb2616254d06caf4fe6b17ac706684c5d746302a492d84c0608",
+              "size": 261455
+            },
+            "packages": [
+              {
+                "name": "bitarray",
+                "version": "3.12.3",
+                "native": true
+              },
+              {
+                "name": "brotli",
+                "version": "1.2.1",
+                "native": true
+              },
+              {
+                "name": "errno2",
+                "version": "0.0.5",
+                "native": false
+              },
+              {
+                "name": "http-response",
+                "version": "0.0.9.1",
+                "native": false
+              },
+              {
+                "name": "httpx-request",
+                "version": "0.1.9.1",
+                "native": false
+              },
+              {
+                "name": "integer-tool",
+                "version": "0.0.6.1",
+                "native": false
+              },
+              {
+                "name": "iterdir",
+                "version": "0.0.10.1",
+                "native": false
+              },
+              {
+                "name": "jh2",
+                "version": "5.0.15",
+                "native": true
+              },
+              {
+                "name": "multidict",
+                "version": "7.2.0",
+                "native": true
+              },
+              {
+                "name": "orjson",
+                "version": "3.13.0",
+                "native": true
+              },
+              {
+                "name": "p123client",
+                "version": "0.0.9.4",
+                "native": false
+              },
+              {
+                "name": "propcache",
+                "version": "0.5.4",
+                "native": true
+              },
+              {
+                "name": "python-argtools",
+                "version": "0.0.4",
+                "native": false
+              },
+              {
+                "name": "python-asynctools",
+                "version": "0.2.2",
+                "native": false
+              },
+              {
+                "name": "python-cookietools",
+                "version": "0.1.5",
+                "native": false
+              },
+              {
+                "name": "python-decotools",
+                "version": "0.0.4",
+                "native": false
+              },
+              {
+                "name": "python-dicttools",
+                "version": "0.0.5",
+                "native": false
+              },
+              {
+                "name": "python-encode-uri",
+                "version": "0.0.3",
+                "native": false
+              },
+              {
+                "name": "python-ensure",
+                "version": "0.0.2",
+                "native": false
+              },
+              {
+                "name": "python-filewrap",
+                "version": "0.3.1.1",
+                "native": false
+              },
+              {
+                "name": "python-hashtools",
+                "version": "0.0.6",
+                "native": false
+              },
+              {
+                "name": "python-http-request",
+                "version": "0.1.7.2",
+                "native": false
+              },
+              {
+                "name": "python-httpfile",
+                "version": "0.0.6.1",
+                "native": false
+              },
+              {
+                "name": "python-iterutils",
+                "version": "0.3.1.1",
+                "native": false
+              },
+              {
+                "name": "python-property",
+                "version": "0.0.3",
+                "native": false
+              },
+              {
+                "name": "python-texttools",
+                "version": "0.0.6",
+                "native": false
+              },
+              {
+                "name": "python-undefined",
+                "version": "0.0.4",
+                "native": false
+              },
+              {
+                "name": "qh3",
+                "version": "2.0.4",
+                "native": true
+              },
+              {
+                "name": "socket-keepalive",
+                "version": "0.0.1",
+                "native": false
+              },
+              {
+                "name": "urllib3-future",
+                "version": "2.25.903",
+                "native": false
+              },
+              {
+                "name": "urllib3-future-request",
+                "version": "0.0.2",
+                "native": false
+              },
+              {
+                "name": "wcwidth",
+                "version": "0.9.3",
+                "native": true
+              },
+              {
+                "name": "yarl",
+                "version": "1.25.1",
+                "native": true
+              },
+              {
+                "name": "zstandard",
+                "version": "0.25.0",
+                "native": true
+              }
+            ]
+          },
+          "artifacts": [
+            {
+              "platform": "any",
+              "filename": "cloud-123-1.0.0.mcplugin",
+              "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/cloud-123-v1.0.0/cloud-123-1.0.0.mcplugin",
+              "sha256": "f6f99d9d73f84734e942320c4a09d6d65beca8d8a4c7b653d394bc5c33bc4b50",
+              "size": 188993
+            }
+          ]
+        },
         {
           "version": "0.1.0-beta.10",
           "prerelease": true,
