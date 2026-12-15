@@ -873,6 +873,10 @@ class Engine(ActivityLog, Recovery):
             if completed:
                 # MovieClaw 看完后清零续播点；完成事件才是事实，不能把它算成 0%。
                 rate = 100.0
+            elif rate is not None:
+                # 看完只由 MovieClaw 按成员设置（百分比或片尾）判定。Trakt 会把 80% 以上的
+                # stop 记为已看，所以未完成的进度不能越过这条线。
+                rate = min(rate, 79.9)
             at = timestamp(occurred_at)
             if at > self.clock() + 60:
                 return
@@ -896,7 +900,7 @@ class Engine(ActivityLog, Recovery):
             local_completion = bool(event.get("viewing_id")) and completed
             if item and (stale or local_completion or (completed and at < state.get("at", 0))):
                 # 离线回传不能伪装成“正在观看”，完成记录保留原观看时间。
-                if kind in ("stopped", "completed") and rate is not None and rate > 80:
+                if completed:
                     if abs(at - state.get("terminal_at", -1000)) > 10:
                         request = {
                             "path": "/sync/history",
@@ -958,13 +962,13 @@ class Engine(ActivityLog, Recovery):
                         state.pop("sample_at", None)
                         state.pop("sample_position", None)
                         state.pop("moving_reports", None)
-                        if rate is not None and rate > 80:
+                        if completed:
                             state["terminal_at"] = at
                         if (
                             state.get("inferred_only")
                             and ledger.get("live_watching", {}).get("key") != key
                         ):
-                            if rate is not None and rate > 80:
+                            if completed:
                                 request = {
                                     "path": "/sync/history",
                                     "body": history_body(item, occurred_at),
@@ -1048,9 +1052,7 @@ class Engine(ActivityLog, Recovery):
                     member,
                     event_id,
                     **describe(event, kind),
-                    category="watched"
-                    if completed or (kind == "stopped" and rate is not None and rate > 80)
-                    else "playback",
+                    category="watched" if completed else "playback",
                     occurred_at=occurred_at,
                     state="queued" if retained else "skipped",
                     reason=None
