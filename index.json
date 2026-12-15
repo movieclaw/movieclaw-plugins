@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "generated_at": "2026-12-15T02:23:23Z",
+  "generated_at": "2026-12-15T02:24:44Z",
   "signed": true,
   "key_id": "catalog-1",
   "repository": "https://github.com/movieclaw/movieclaw-plugins",
@@ -2072,6 +2072,85 @@
               "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/p115-library-v2.8.2/p115-library-2.8.2.mcplugin",
               "sha256": "7502e3b5b9431ee36d2d6de0a5772f238df00cb56b693532e8ee7a457b68dbb3",
               "size": 336947
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pan-deliver",
+      "name": "网盘投递",
+      "summary": "接收磁力/ED2K 或跨插件事件投递至 115，自动整形重命名、写侧车并定向扫库。",
+      "description": "将磁力或 ED2K 投递至 115，确认文件落地后写入电影或电视剧侧车并触发扫描。",
+      "category": "library",
+      "author": {
+        "name": "Migflyway",
+        "url": "https://github.com/Migflyway"
+      },
+      "homepage": "https://github.com/movieclaw/movieclaw-plugins/tree/main/plugins/pan-deliver",
+      "repository": "https://github.com/movieclaw/movieclaw-plugins/tree/main/plugins/pan-deliver",
+      "license": "见仓库许可证",
+      "origin": "official",
+      "icon": {
+        "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/catalog/pan-deliver-icon-835b200cdef31ff4.svg",
+        "sha256": "835b200cdef31ff422047b8402d8771aa04d0d4beed07260bed983e550b2b65b",
+        "size": 308
+      },
+      "screenshots": [],
+      "deprecated": null,
+      "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=pan-deliver",
+      "downloads": 0,
+      "latest": "0.1.26",
+      "latest_stable": "0.1.26",
+      "versions": [
+        {
+          "version": "0.1.26",
+          "prerelease": false,
+          "released_at": "2026-12-15T02:24:44Z",
+          "yanked": null,
+          "notes": "- 根治未传 `target_directory_id` 时默默回落到非法/video 默认目录并产生失败作业的问题：\n  - `Settings.default_directory_id` 默认值改为空字符串 `\"\"`（允许清空）；入队前即校验目标目录与覆盖库类型，未配置有效默认目录或命中 `video` 类型媒体库时直接返回 HTTP 400 与明确配置指引（指明需修改 `default_directory_id` / `library_id` 或在请求中传入 `target_directory_id`），不再创建半截失败作业。\n  - `deliver()` 内 `_target_libraries()` 的 `LIBRARY_KIND_UNSUPPORTED` 报错同样补充媒体库名、ID 与配置指引。\n",
+          "changelog_url": "https://github.com/movieclaw/movieclaw-plugins/releases/tag/pan-deliver-v0.1.26",
+          "source_url": "https://github.com/movieclaw/movieclaw-plugins/tree/pan-deliver-v0.1.26/plugins/pan-deliver",
+          "readme": {
+            "url": "https://raw.githubusercontent.com/movieclaw/movieclaw-plugins/pan-deliver-v0.1.26/plugins/pan-deliver/README.md",
+            "sha256": "2cf2ad0ceee417ff79be51ad94e0915395e812f4f915cffef071574ae0b82550",
+            "size": 12709
+          },
+          "runtime": "inline",
+          "sdk": "^1.0",
+          "requires": {
+            "host-ops": "^1.0",
+            "plugin-routes": "^1.0",
+            "plugin-events": "^1.0",
+            "job-handlers": "^1.3",
+            "kernel/durable-events": "^1.0"
+          },
+          "platforms": [
+            "any"
+          ],
+          "permissions": {
+            "operations": [
+              "library.scan.start",
+              "library.list",
+              "library.items.list",
+              "library.items.get",
+              "jobs.show",
+              "jobs.list"
+            ],
+            "paths": [],
+            "network": true,
+            "callbacks": [],
+            "events": []
+          },
+          "web": true,
+          "dependencies": null,
+          "artifacts": [
+            {
+              "platform": "any",
+              "filename": "pan-deliver-0.1.26.mcplugin",
+              "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/pan-deliver-v0.1.26/pan-deliver-0.1.26.mcplugin",
+              "sha256": "3d8d7a4358b14705f8c8403af07cc676e0af85d8050487fb5e7ff99dbc25cc6c",
+              "size": 100823
             }
           ]
         }
