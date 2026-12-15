@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "generated_at": "2026-12-14T04:37:37Z",
+  "generated_at": "2026-12-15T02:23:23Z",
   "signed": true,
   "key_id": "catalog-1",
   "repository": "https://github.com/movieclaw/movieclaw-plugins",
@@ -27,7 +27,7 @@
       "screenshots": [],
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=actor-avatar",
-      "downloads": 83,
+      "downloads": 85,
       "latest": "0.5.1",
       "latest_stable": "0.5.1",
       "versions": [
@@ -110,7 +110,7 @@
       "screenshots": [],
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=cast-cn",
-      "downloads": 87,
+      "downloads": 88,
       "latest": "0.3.5",
       "latest_stable": "0.3.5",
       "versions": [
@@ -305,7 +305,7 @@
       "screenshots": [],
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=cloud-115",
-      "downloads": 125,
+      "downloads": 134,
       "latest": "0.1.0-beta.4",
       "latest_stable": null,
       "versions": [
@@ -1065,7 +1065,7 @@
       "screenshots": [],
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=douban-rank-subscribe",
-      "downloads": 33,
+      "downloads": 34,
       "latest": "1.0.1",
       "latest_stable": "1.0.1",
       "versions": [
@@ -1317,7 +1317,7 @@
       "screenshots": [],
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=movie-voice",
-      "downloads": 32,
+      "downloads": 33,
       "latest": "0.2.2",
       "latest_stable": "0.2.2",
       "versions": [
@@ -1596,7 +1596,7 @@
       "screenshots": [],
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=notifyhub",
-      "downloads": 39,
+      "downloads": 40,
       "latest": "2.3.0",
       "latest_stable": "2.3.0",
       "versions": [
@@ -1751,7 +1751,7 @@
       "screenshots": [],
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=p115-import",
-      "downloads": 29,
+      "downloads": 31,
       "latest": "0.5.4",
       "latest_stable": "0.5.4",
       "versions": [
@@ -2099,7 +2099,7 @@
       "screenshots": [],
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=platform-discovery",
-      "downloads": 45,
+      "downloads": 46,
       "latest": "0.2.2",
       "latest_stable": "0.2.2",
       "versions": [
@@ -2434,7 +2434,7 @@
       "screenshots": [],
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=pt-keepalive",
-      "downloads": 108,
+      "downloads": 109,
       "latest": "0.2.4",
       "latest_stable": "0.2.4",
       "versions": [
@@ -2603,7 +2603,7 @@
       "screenshots": [],
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=pt-site-pack",
-      "downloads": 100,
+      "downloads": 105,
       "latest": "0.2.2",
       "latest_stable": "0.2.2",
       "versions": [
@@ -2903,7 +2903,7 @@
       "screenshots": [],
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=seed-hub",
-      "downloads": 46,
+      "downloads": 47,
       "latest": "1.1.0",
       "latest_stable": "1.1.0",
       "versions": [
@@ -3122,10 +3122,50 @@
       "screenshots": [],
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=segment-shorts",
-      "downloads": 0,
-      "latest": "0.2.2",
-      "latest_stable": "0.2.2",
+      "downloads": 6,
+      "latest": "0.2.3",
+      "latest_stable": "0.2.3",
       "versions": [
+        {
+          "version": "0.2.3",
+          "prerelease": false,
+          "released_at": "2026-12-15T02:23:23Z",
+          "yanked": null,
+          "notes": "- **首屏与 Hero 选片改新片优先，不再被老片长期占屏**：\n  - 针对宿主 `GET /api/v1/reels?modes=clip` 按 TMDB 评分加权随机抽样（不看入库时间与上映年份）的口径，首屏并行拉取跨库近期入库清单（`GET /api/v1/libraries/kinds/{movie,tv}/items?sort=added_at`）并扫描最多 3 页已就绪片段窗口（最多 60 部）；\n  - 按四档新鲜度重排（近两年新片且近 30 天新入库 → 近两年新片 → 近期更新的老番/老片 → 纯老片），纯老片不再默认占用 Hero 首位；点击「换一批」仅在新片档内按新 seed 轮换，老片仍排后。\n- **新增限流分批「更新片段」入口（按需补切 / 过期核验）**：\n  - 在海报轨顶栏新增「更新片段」按钮，优先挑出近期新入库尚未切出的影片，以及入库/更新日期晚于上次观测时间的已切影片，通过宿主 `GET /api/v1/reels/preview/{id}?modes=clip` 逐条触发服务端 `(file_id, start_ms, src_size, src_mtime_ns)` 校验与 `TIER_NOW` 按需补切/重切（宿主自动跳过 `.strm` 网盘文件，不触发全量 9,000+ 部重切）；\n  - 严格限流：默认单批最多 `12` 部（硬上限 `20` 部）、并发上限 `2`、请求间隔 `250ms`、批次冷却 `60s`、单条目冷却 `30 分钟`；新就绪的片段会立即并入海报轨并重排。\n",
+          "changelog_url": "https://github.com/movieclaw/movieclaw-plugins/releases/tag/segment-shorts-v0.2.3",
+          "source_url": "https://github.com/movieclaw/movieclaw-plugins/tree/segment-shorts-v0.2.3/plugins/segment-shorts",
+          "readme": {
+            "url": "https://raw.githubusercontent.com/movieclaw/movieclaw-plugins/segment-shorts-v0.2.3/plugins/segment-shorts/README.md",
+            "sha256": "93bdfa26e46902ced36b635b9c788190b2e46ee64addedd38df15ab9d71c56a4",
+            "size": 2515
+          },
+          "runtime": "process",
+          "sdk": "^1.0",
+          "requires": {
+            "ui.theme": "^1.3"
+          },
+          "platforms": [
+            "any"
+          ],
+          "permissions": {
+            "operations": [],
+            "paths": [],
+            "network": false,
+            "callbacks": [],
+            "events": []
+          },
+          "web": false,
+          "dependencies": null,
+          "artifacts": [
+            {
+              "platform": "any",
+              "filename": "segment-shorts-0.2.3.mcplugin",
+              "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/segment-shorts-v0.2.3/segment-shorts-0.2.3.mcplugin",
+              "sha256": "d784f982f31f9c2d149453680b47ee38e45093e67a15a9680162e99b927f1a3e",
+              "size": 63214
+            }
+          ]
+        },
         {
           "version": "0.2.2",
           "prerelease": false,
@@ -3277,7 +3317,7 @@
       "screenshots": [],
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=top50-trailers",
-      "downloads": 0,
+      "downloads": 1,
       "latest": "0.1.25",
       "latest_stable": "0.1.25",
       "versions": [
@@ -3365,7 +3405,7 @@
       "screenshots": [],
       "deprecated": null,
       "feedback_url": "https://github.com/o1xhack/movieclaw-trakt/issues/new",
-      "downloads": 26,
+      "downloads": 28,
       "latest": "0.5.3",
       "latest_stable": "0.5.3",
       "versions": [
@@ -3640,7 +3680,7 @@
       "screenshots": [],
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=trim-media",
-      "downloads": 0,
+      "downloads": 3,
       "latest": "0.2.3",
       "latest_stable": "0.2.3",
       "versions": [
@@ -3732,7 +3772,7 @@
       "screenshots": [],
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=tv-home",
-      "downloads": 12,
+      "downloads": 13,
       "latest": "0.1.0",
       "latest_stable": "0.1.0",
       "versions": [
@@ -3824,7 +3864,7 @@
       "screenshots": [],
       "deprecated": null,
       "feedback_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=watch-friends",
-      "downloads": 41,
+      "downloads": 43,
       "latest": "0.2.2",
       "latest_stable": "0.2.2",
       "versions": [
