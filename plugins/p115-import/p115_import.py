@@ -6,7 +6,7 @@
 
 流程：识别（走 MovieClaw 自己的 TMDB 收敛与媒体库路由）→ 和库里已有的同集文件比体积
 （只保留最大的那份）→ 转存进库网盘目录下的隐藏暂存目录 → 按命名模板改名 → 移进正式目录 →
-媒体库逐文件核验新文件后保留旧版本，单独预览并明确确认具体清单后才清理旧版。
+媒体库逐文件核验新文件后，默认保留旧版本待单独确认；开启「自动清理洗版旧文件」后按同一安全条件自动清理。一个分享包含多部作品时按作品拆分成独立任务。
 
 对外命令（插件路由自动成为 mclaw 命令）：
     mclaw plugins p115-import auth web start --app apple_tv
@@ -61,7 +61,7 @@ from p115compat import cloud_scan_body, library_languages, naming_title
 from p115storage import ChunkedStore
 
 PLUGIN_ID = "p115-import"
-VERSION = "0.5.4"
+VERSION = "0.6.2"
 JOB_TRANSFER = "p115-import:transfer"
 #: 库网盘目录下的暂存目录名（点开头，媒体库扫描会跳过它）
 STAGING_DIR = ".p115-import"
@@ -109,6 +109,11 @@ class Settings(BaseModel):
         title="只预演不执行",
         description="打开后 apply 只做识别与体积比较，不转存、不改名、不删任何东西。",
     )
+    auto_cleanup_old: bool = Field(
+        False,
+        title="自动清理洗版旧文件",
+        description="打开后，转存的新版本通过逐文件核验时，自动删除被它替换的同片/同季集旧版本。只删除体积更小且更大新版本已在库中核验的文件；含本地实体的文件仍保留，交给媒体库原生删除确认。关闭时旧文件列入待确认清单，需要手动预览并确认。",
+    )
 
 
 class SettingsBody(BaseModel):
@@ -152,7 +157,7 @@ class SettingsManager:
         unknown = set(changes) - set(Settings.model_fields)
         if unknown:
             raise ValueError("包含未知设置项")
-        bools = {"offline_enabled", "offline_retry", "dry_run"}
+        bools = {"offline_enabled", "offline_retry", "dry_run", "auto_cleanup_old"}
         for key, value in changes.items():
             if key in bools and not isinstance(value, bool):
                 raise ValueError("开关设置必须为真或假")
@@ -798,6 +803,37 @@ def _finalize_selection(base):
     base.total_old_bytes=sum(int(row.get("size") or 0) for row in base.old_files)
 
 
+def _mixed_preview(meta, videos, resolved):
+    """把识别出的多部作品折成预演摘要；实际提交时按作品拆成独立请求。"""
+    by_path = {video.rel_path or video.name: video for video in videos}
+    plans = []
+    for work in resolved.get("works") or []:
+        paths = [path for path in work.get("paths") or [] if path in by_path]
+        if not paths:
+            continue
+        plans.append({
+            "tmdb_id": work.get("tmdb_id"),
+            "kind": work.get("kind"),
+            "title": work.get("title"),
+            "year": work.get("year"),
+            "paths": paths,
+            "file_count": len(paths),
+            "total_bytes": sum(int(by_path[path].size or 0) for path in paths),
+        })
+    return {
+        "status": "mixed",
+        "kind": resolved.get("kind"),
+        "share_title": meta.get("title") or "",
+        "plans": plans,
+        "candidates": [],
+        "recognition": resolved.get("recognition") or [],
+        "message": f"识别出 {len(plans)} 部不同作品，将分别转存：" + "、".join(
+            f"《{plan['title']}》{('（' + str(plan['year']) + '）') if plan.get('year') else ''}"
+            f"（{plan['file_count']} 个文件，{_fmt_size(plan['total_bytes'])}）"
+            for plan in plans),
+    }
+
+
 async def build_plan(ctx, body) -> dict:
     """识别 + 路由 + 比体积，算出这次要做什么。只读，不改任何东西。
 
@@ -854,6 +890,11 @@ async def build_plan(ctx, body) -> dict:
     ]
     if not videos:
         raise HTTPException(status_code=400, detail="这个分享里没有找到视频文件")
+    if body.path_filter:
+        wanted = set(str(path) for path in body.path_filter)
+        videos = [video for video in videos if (video.rel_path or video.name) in wanted]
+        if not videos:
+            raise HTTPException(status_code=400, detail="拆分后的文件不在这个分享里，请重新提交")
     if len(videos) > MAX_FILES:
         raise HTTPException(
             status_code=400,
@@ -863,6 +904,8 @@ async def build_plan(ctx, body) -> dict:
     evidence, resolved = await _recognize_input(
         ctx, ops, meta.get("title") or "", [v.rel_path or v.name for v in videos], body,
     )
+    if resolved.get("status") == "mixed":
+        return _mixed_preview(meta, videos, resolved)
     kind = resolved.get("kind") or evidence["kind"]
     base = Plan(
         share_code=share_code,
@@ -1143,9 +1186,6 @@ async def preview_plan(ctx,body):
         raise HTTPException(502,detail=exc.message) from exc
 
 
-# ---------------------------------------------------------------------- 执行
-
-
 async def _wait_job(ops,job_id,*,deadline=600):
     try:
         await flow.wait_scan(ops,job_id,deadline=deadline)
@@ -1282,6 +1322,8 @@ class PlanBody(BaseModel):
     kind: str | None = Field(None, description="movie / tv；不给就按文件名自动判断")
     title: str | None = Field(None, description="片名（识别不准时手动指定）")
     year: int | None = Field(None, description="年份（识别不准时手动指定）")
+    path_filter: list[str] = Field(default_factory=list,
+        description="内部使用：混合分享按作品拆分时，只处理这些相对路径")
     # 成员网页内部标记：提交后随加密请求保存，后台识别时继续按可见库收口。
     # 来自共享页面的任意请求都视为成员请求；网页不依赖会员自述身份。
     member_access: bool = Field(False)
@@ -1576,7 +1618,7 @@ async def apply(ctx: Context) -> None:
             "version": VERSION,
             "cloud_scoped_scan": True,
             "scan_polling": "adaptive-short-query",
-            "old_file_cleanup": "explicit-preview-confirmation",
+            "old_file_cleanup": "auto-after-verify" if bool(ctx.config.auto_cleanup_old) else "explicit-preview-confirmation",
             "recognition_backend": "movieclaw_enrich + dl.resolve-target",
             "flow_backend": "MovieClaw 持久化任务 + 原生命名/批次季集 + 扫描/台账验收",
             "connection_pool": True,
@@ -1593,6 +1635,7 @@ async def apply(ctx: Context) -> None:
             "open_api_authorized": bool(openapi),
             "file_ops": "openapi" if openapi else ("web" if web else "none"),
             "dry_run": bool(ctx.config.dry_run),
+            "auto_cleanup_old": bool(ctx.config.auto_cleanup_old),
             "offline_enabled": bool(ctx.config.offline_enabled),
             "offline_retry": bool(ctx.config.offline_retry),
             "notification_delivery": "system",

@@ -15,11 +15,12 @@ JOB = "p115-import:request"
 def safe_progress(state):
     return {k:state.get(k) for k in ("status","message","title","year","kind","tmdb_id","library_id",
         "library_name","media_item_id","candidates","recognition","moved","deleted","delete_failed",
-        "inventory_verified","scan_job_id","pending_delete","scan_scope","metrics","not_ready","failed_downloads","subtitle_pending")
+        "inventory_verified","scan_job_id","pending_delete","scan_scope","metrics","not_ready","failed_downloads","subtitle_pending",
+        "plans","share_title")
         if k in state}
 
 
-async def submit(ctx, store, jobs, ops, body, *, user="", lock=None):
+async def submit(ctx, store, jobs, ops, body, *, user="", lock=None, preset_plan=None):
     async def enqueue():
         try:
             ref=flow.input_key(body.link,body.kind,body.title,body.year,body.tmdb_id,owner=user)
@@ -61,7 +62,10 @@ async def submit(ctx, store, jobs, ops, body, *, user="", lock=None):
                         "message":"这批链接已在处理，复用同一任务，不重复转存"}
         # 覆盖配置引用前先换一代，历史任务重试不读到新请求/新凭据。
         generation=flow.digest([ref,time.time_ns()])
-        await store.set("input:"+generation,{**body.model_dump(exclude={"yes"}),"user":user,"request_ref":generation},secret=True)
+        payload={**body.model_dump(exclude={"yes"}),"user":user,"request_ref":generation}
+        if preset_plan is not None:
+            payload["preset_plan"]=preset_plan
+        await store.set("input:"+generation,payload,secret=True)
         job=await jobs.create(JOB,input={"request_ref":generation},subject="115 链接入库",
                               dedupe_key="input:"+ref,
                               resources=[ResourceRef("p115-input",ref,"target")])
@@ -145,7 +149,8 @@ class RequestRunner:
             if not saved.get("plan"):
                 await context.update_progress(mode="waiting",phase="recognize",message="读取分享并交给 MovieClaw 识别、分库和检查库存")
                 before=time.monotonic()
-                plan=await self.build_plan(self.ctx,body)
+                plan=raw.get("preset_plan") or await self.build_plan(self.ctx,body)
+                plan=dict(plan)
                 await context.raise_if_cancelled()
                 plan["request_ref"]=ref
                 if not saved.get("probe"):
@@ -179,6 +184,38 @@ class RequestRunner:
                                         +("\n候选："+choices if choices else ""))
                     raise JobBlocked(plan.get("message") or "需要确认作品",
                         details={"request_ref":ref,"candidates":plan.get("candidates") or []})
+                if plan.get("status")=="mixed" and not self.ctx.config.dry_run:
+                    children=[]
+                    skipped=[]
+                    for part in plan.get("plans") or []:
+                        sub_body=body.model_copy(update={
+                            "path_filter":list(part.get("paths") or []),
+                            "tmdb_id":part.get("tmdb_id"),
+                            "kind":part.get("kind") or body.kind,
+                            "title":part.get("title"),
+                            "year":part.get("year"),
+                        })
+                        try:
+                            sub_plan=await self.build_plan(self.ctx,sub_body)
+                            if sub_plan.get("status")=="ready":
+                                child=await submit(self.ctx,self.store,self.jobs,self.ops,sub_body,
+                                    user=raw.get("user") or "",lock=self.dispatch_lock,preset_plan=sub_plan)
+                                children.append(child)
+                            else:
+                                skipped.append({"status":sub_plan.get("status") or "nothing_to_do",
+                                                "title":part.get("title") or "",
+                                                "message":sub_plan.get("message") or "没有需要转存的文件"})
+                        except HTTPException as exc:
+                            skipped.append({"status":"not_found","title":part.get("title") or "",
+                                            "message":str(exc.detail)})
+                    result={"status":"dispatched","request_ref":ref,"job_id":context.job_id,
+                            "requests":children,"skipped":skipped,
+                            "message":f"识别出 {len(children)} 部不同作品，已分别提交转存"
+                                      +(f"；{len(skipped)} 部无需转存" if skipped else "")}
+                    saved["mixed_children"]=children
+                    await self.store.set("request-state:"+ref,saved,secret=True)
+                    await self.store.set("request-result:"+ref,result,secret=True)
+                    return result
                 if plan.get("status")!="ready" or self.ctx.config.dry_run:
                     result=safe_progress(plan)
                     result["status"]="dry_run" if self.ctx.config.dry_run else plan.get("status")

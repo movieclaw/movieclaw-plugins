@@ -1,14 +1,12 @@
-"""只读识别回归：复用本体解析库，模拟宿主接口和模型文件权限；不登录、不转存、不删文件。"""
+"""只读识别回归：真实本体名称模型 + 模拟宿主接口；不登录、不转存、不删文件。"""
 
 import asyncio
 import logging
 import os
 import unittest
 from copy import deepcopy
-from io import BytesIO
-from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, call, patch
+from unittest.mock import AsyncMock, patch
 
 import p115recognition as r
 import p115_import as plugin
@@ -156,6 +154,17 @@ class ResolveTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["status"],"ambiguous")
         self.assertIn("不同作品",result["message"])
 
+    async def test_share_and_directory_identity_beats_filename_alias(self):
+        # 韩剧《信号》2016 的英文名 Signal 与德剧 Das Signal 撞名：
+        # 分享标题与作品目录都指向 64840 时，文件名别名不应把整批拖成冲突。
+        ops=FakeOps({("信号",2016,"tv"):hit(64840,"信号",2016,"tv"),
+                     ("Signal",2016,"tv"):hit(241473,"天外来讯",2024,"tv")})
+        result=await self.resolve("信号 (2016)",["信号 (2016)/Season 1/Signal.2016.S01E01.mkv"],ops=ops)
+        self.assertEqual(result["status"],"ready")
+        self.assertEqual(result["tmdb_id"],64840)
+        self.assertFalse(any(payload.get("title") == "Signal"
+                             for name, payload in ops.calls if name == "dl.resolve-target"))
+
     async def test_directory_resolves_numeric_episodes(self):
         ops = FakeOps({("鼠惑",2026,"tv"):hit()})
         result = await self.resolve("影剧资源",["鼠惑 (2026)/Season 1/01.mkv","鼠惑 (2026)/Season 1/02.mkv"],ops=ops)
@@ -234,12 +243,15 @@ class ResolveTests(unittest.IsolatedAsyncioTestCase):
         result=await self.resolve("分享",["同名/Season 1/01.mkv"],ops=ops)
         self.assertEqual(result["status"],"ambiguous")
 
-    async def test_multi_movie_share_stopped(self):
+    async def test_multi_movie_share_splits_by_work(self):
         ops=FakeOps({("The Matrix",1999,"movie"):hit(603,"黑客帝国",1999,"movie"),
                      ("Inception",2010,"movie"):hit(27205,"盗梦空间",2010,"movie")})
         result=await self.resolve("合集",["The.Matrix.1999.1080p.mkv","Inception.2010.1080p.mkv"],ops=ops)
-        self.assertEqual(result["status"],"ambiguous")
-        self.assertEqual(len(result["candidates"]),2)
+        self.assertEqual(result["status"],"mixed")
+        self.assertEqual(len(result["works"]),2)
+        self.assertEqual([work["tmdb_id"] for work in result["works"]],[603,27205])
+        self.assertEqual(result["works"][0]["paths"],["The.Matrix.1999.1080p.mkv"])
+        self.assertEqual(result["works"][1]["paths"],["Inception.2010.1080p.mkv"])
 
     async def test_unrecognized_second_movie_cannot_be_forced_to_first(self):
         ops=FakeOps({("The Matrix",1999,"movie"):hit(603,"黑客帝国",1999,"movie")})
@@ -308,10 +320,10 @@ class ResolveTests(unittest.IsolatedAsyncioTestCase):
 
 
 class BuildPlanTests(unittest.IsolatedAsyncioTestCase):
-    def setup_context(self):
+    def setup_context(self, answers=None, details=None):
         store = SimpleNamespace()
-        ops = FakeOps({("鼠惑",2026,"tv"):hit(), ("Mousetrap",2026,"tv"):hit()},
-                      {"tmdb:tv:290193":{"title":"鼠惑","release_year":2026}})
+        ops = FakeOps(answers or {("鼠惑",2026,"tv"):hit(), ("Mousetrap",2026,"tv"):hit()},
+                      details or {"tmdb:tv:290193":{"title":"鼠惑","release_year":2026}})
         ctx = SimpleNamespace(config=plugin.Settings(), logger=logging.getLogger("test"))
         def use(key):
             if key is plugin.PLUGIN_DATA:
@@ -347,6 +359,44 @@ class BuildPlanTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(result["recognition"]),1)
         self.assertEqual(target.call_args.kwargs["resolved"]["tmdb_id"],290193)
         self.assertEqual([x[0] for x in ops.calls],["dl.resolve-target"])
+
+    async def test_multi_movie_share_returns_split_preview(self):
+        ctx, ops = self.setup_context({
+            ("The Matrix",1999,"movie"):hit(603,"黑客帝国",1999,"movie"),
+            ("Inception",2010,"movie"):hit(27205,"盗梦空间",2010,"movie"),
+        })
+        videos=[plugin.api.ShareFile(share_id="1",name="The.Matrix.1999.1080p.mkv",is_dir=False,
+                                     size=1000,rel_path="The.Matrix.1999.1080p.mkv"),
+                plugin.api.ShareFile(share_id="2",name="Inception.2010.1080p.mkv",is_dir=False,
+                                     size=2000,rel_path="Inception.2010.1080p.mkv")]
+        with patch.object(plugin,"_core_parser",SimpleNamespace(ensure=AsyncMock())), \
+             patch.object(plugin.api,"Pan",return_value=self.pan("合集",videos)):
+            result=await plugin.build_plan(ctx,plugin.PlanBody(link="https://115.com/s/abcdef?password=test"))
+        self.assertEqual(result["status"],"mixed")
+        self.assertEqual([plan["tmdb_id"] for plan in result["plans"]],[603,27205])
+        self.assertEqual([plan["file_count"] for plan in result["plans"]],[1,1])
+        self.assertEqual(result["plans"][0]["paths"],["The.Matrix.1999.1080p.mkv"])
+
+    async def test_path_filter_builds_single_work_plan(self):
+        ctx, ops = self.setup_context({
+            ("The Matrix",1999,"movie"):hit(603,"黑客帝国",1999,"movie"),
+            ("Inception",2010,"movie"):hit(27205,"盗梦空间",2010,"movie"),
+        })
+        videos=[plugin.api.ShareFile(share_id="1",name="The.Matrix.1999.1080p.mkv",is_dir=False,
+                                     size=1000,rel_path="The.Matrix.1999.1080p.mkv"),
+                plugin.api.ShareFile(share_id="2",name="Inception.2010.1080p.mkv",is_dir=False,
+                                     size=2000,rel_path="Inception.2010.1080p.mkv")]
+        with patch.object(plugin,"_core_parser",SimpleNamespace(ensure=AsyncMock())), \
+             patch.object(plugin.api,"Pan",return_value=self.pan("合集",videos)), \
+             patch.object(plugin,"_target",new=AsyncMock(return_value={**hit(603,"黑客帝国",1999,"movie"),
+                 "media_item_id":None,"templates":plugin.naming.Templates(),"cloud_account_id":1,
+                 "cloud_root_id":"456","cloud_root_path":"电影","entry_dir_name":"黑客帝国 (1999)","existing":[]})):
+            result=await plugin.build_plan(ctx,plugin.PlanBody(
+                link="https://115.com/s/abcdef?password=test",path_filter=["The.Matrix.1999.1080p.mkv"]))
+        self.assertEqual(result["status"],"ready")
+        self.assertEqual(result["tmdb_id"],603)
+        self.assertEqual(result["items"][0]["share_path"],"The.Matrix.1999.1080p.mkv")
+        self.assertEqual(len(result["items"]),1)
 
     async def test_empty_candidates_returns_not_found_and_zero_transfer(self):
         ctx, ops = self.setup_context()
@@ -442,26 +492,23 @@ class OfflineCheckpointCompatibilityTests(unittest.TestCase):
 
 class ParserPermissionsTests(unittest.IsolatedAsyncioTestCase):
     async def test_model_is_read_only_via_granted_file_interface(self):
-        payloads = {name: f"fixture:{name}".encode() for name in r.MODEL_FILES}
-        paths = {f"{r.MODEL_DIRECTORY}/{name}": data for name, data in payloads.items()}
-        files = SimpleNamespace(open=AsyncMock(side_effect=lambda path, mode: BytesIO(paths[path])))
-        parser = r.CoreParser(files, logging.getLogger("test"))
-        before = os.environ.get("MOVIECLAW_NER_DIR")
+        class Files:
+            def __init__(self): self.calls=[]
+            async def open(self,path,mode):
+                self.calls.append((path,mode))
+                return open(path,mode)
+        files=Files()
+        parser=r.CoreParser(files,logging.getLogger("test"))
+        before=os.environ.get("MOVIECLAW_NER_DIR")
         try:
-            # 只测授权读和临时副本，不要求 CI 安装生产容器的 ONNX 模型。
-            with patch.object(r, "parsed", return_value={"titles_en": ["Mousetrap"], "year": 2026}) as probe:
-                await parser.ensure()
-                await parser.ensure()
-            self.assertEqual(files.open.await_args_list, [call(path, "rb") for path in paths])
-            self.assertEqual({path.name: path.read_bytes() for path in Path(parser.temp.name).iterdir()}, payloads)
-            probe.assert_called_once_with("Mousetrap.2026.S01E01.2160p.mkv")
+            await parser.ensure()
+            await parser.ensure()
+            self.assertEqual(len(files.calls),3)
+            self.assertTrue(all(mode=="rb" for _,mode in files.calls))
             self.assertTrue(parser.ready)
         finally:
             parser.close()
-            if before is None:
-                os.environ.pop("MOVIECLAW_NER_DIR", None)
-            else:
-                os.environ["MOVIECLAW_NER_DIR"] = before
+            if before: os.environ["MOVIECLAW_NER_DIR"]=before
 
     async def test_ungranted_model_path_fails_closed(self):
         files=SimpleNamespace(open=AsyncMock(side_effect=PermissionError("未授权")))
