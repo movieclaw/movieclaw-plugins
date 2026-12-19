@@ -1,8 +1,13 @@
-"""洗版旧文件清理：精确预览→短期确认票据→宿主任务，绝不由转存隐式触发。"""
+"""洗版旧文件清理：精确预览→短期确认票据→宿主任务；自动模式只在用户显式开启后运行。
+
+自动清理沿用与手动预览完全相同的新旧文件复核条件：只有同片/同季集、新版本已在库中、旧文件仍是
+核验时的那个、且新文件严格更大时才删除；含本地实体的文件保留给媒体库原生删除确认。
+"""
 import secrets
 import time
 
 from movieclaw_sdk.jobs import JobBlocked, ResourceRef
+from movieclaw_sdk.ops import OpsError
 
 from p115flow import digest, matching_rows
 
@@ -53,17 +58,18 @@ async def evidence(ops, store, job_id, existing):
     return plan,state,result,media_id,rows
 
 
-async def preview(ops, store, job_id, existing):
-    plan,state,result,media_id,rows=await evidence(ops,store,job_id,existing)
-    moved=list((state.get("moved") or {}).values()) or result.get("moved") or []
+async def collect_files(ops, plan, moved, rows, media_id, only_ids=None):
+    """按安全复核条件收集可删除的旧文件；预览与自动清理共用同一套判断。"""
     files=[]
     retained=[]
     seen=set()
     for old in plan.get("old_files") or []:
         if not old.get("file_id") or old["file_id"] in seen:
             continue
+        if only_ids is not None and old["file_id"] not in only_ids:
+            continue
         seen.add(old["file_id"])
-        current=next((r for r in rows if r.get("file_id")==old.get("file_id")),None)
+        current=next((r for r in rows if r.get("file_id")==old["file_id"]),None)
         if current is None:
             continue
         new=replacements(old,moved,rows)
@@ -80,6 +86,13 @@ async def preview(ops, store, job_id, existing):
         files.append({"old":old,"new":new,"removed_paths":[old["remote_path"],*(native.get("removed_paths") or [])],
                       "native_paths":native.get("removed_paths") or [],
                       "rows_deleted":native.get("rows_deleted"),"freed_bytes":native.get("freed_bytes")})
+    return files,retained
+
+
+async def preview(ops, store, job_id, existing):
+    plan,state,result,media_id,rows=await evidence(ops,store,job_id,existing)
+    moved=list((state.get("moved") or {}).values()) or result.get("moved") or []
+    files,retained=await collect_files(ops,plan,moved,rows,media_id)
     if not files:
         return {"status":"nothing_to_do","title":plan["title"],"files":[],"retained":retained,
                 "message":"没有通过安全复核的旧文件可清理；未删除任何内容"+("。"+retained[0]["reason"] if retained else "")}
@@ -91,6 +104,84 @@ async def preview(ops, store, job_id, existing):
             "library_id":plan["library_id"],"media_item_id":media_id,"files":files,"retained":retained,
             "approval_token":token,"expires_at":snapshot["expires_at"],
             "message":"仅预览；须确认全部具体路径（含同名附属文件），再提交文件编号与确认票据。15分钟内有效"}
+
+
+async def auto_cleanup(ops, store, plan, state, context, existing, pending):
+    """自动清理用户设置允许删除的洗版旧文件。
+
+    只处理本轮已逐文件核验通过的 pending 清单；任何一项复核失败都保留该文件，绝不影响转存结果。
+    返回 (remaining_pending, summary)。
+    """
+    if not pending:
+        return [], {"deleted":[],"failed":[],"retained":[]}
+    media_id=state.get("media_item_id")
+    if not media_id:
+        return pending, {"deleted":[],"failed":[{"reason":"缺少媒体库条目编号"}],"retained":[]}
+    try:
+        libraries=await ops.call("library.list",{"scope":"all"})
+    except OpsError as exc:
+        return pending, {"deleted":[],"failed":[{"reason":"读取媒体库位置失败："+exc.message}],"retained":[]}
+    library=next((l for l in libraries if l.get("id")==plan.get("library_id")),None)
+    folders=(library or {}).get("cloud_folders") or []
+    if not any(int(f.get("account_id") or 0)==int(plan.get("cloud_account_id") or 0)
+               and str(f.get("remote_dir_id"))==str(plan.get("cloud_root_id"))
+               and f.get("display_path")==plan.get("cloud_root_path") for f in folders):
+        return pending, {"deleted":[],"failed":[{"reason":"媒体库网盘位置已变化"}],"retained":[]}
+    try:
+        _,rows=await existing(ops,plan["library_id"],plan["tmdb_id"],plan["kind"])
+        moved=list((state.get("moved") or {}).values())
+        files,retained=await collect_files(ops,plan,moved,rows,media_id,
+                                           only_ids={p.get("file_id") for p in pending})
+    except JobBlocked as exc:
+        return pending, {"deleted":[],"failed":[{"reason":exc.message}],"retained":[]}
+    except OpsError as exc:
+        return pending, {"deleted":[],"failed":[{"reason":"宿主接口暂时不可用："+exc.message}],"retained":[]}
+    by_id={f["old"]["file_id"]:f for f in files}
+    remaining=[]
+    deleted=[]
+    failed=[]
+    for pending_item in pending:
+        fid=pending_item.get("file_id")
+        item=by_id.get(fid)
+        if not item:
+            remaining.append(pending_item)
+            continue
+        try:
+            if context:
+                await context.raise_if_cancelled()
+            current_media,current_rows=await existing(ops,plan["library_id"],plan["tmdb_id"],plan["kind"])
+            if current_media!=media_id:
+                raise JobBlocked("清理前作品身份变化")
+            current=next((r for r in current_rows if r.get("file_id")==fid),None)
+            if not replacements(item["old"],item["new"],current_rows):
+                raise JobBlocked("本次确认的新版本不在位或已变化")
+            if current is not None:
+                if not current.get("cloud_only") or not same_old(item["old"],current):
+                    raise JobBlocked("删除前复核发现文件已变化或更大新版本缺失")
+                args={"library_id":plan["library_id"],"media_item_id":media_id,"file_id":fid}
+                native=await ops.call("library.items.delete-file",{**args,"dry_run":True})
+                if (not native.get("dry_run") or native.get("errors")
+                    or sorted(native.get("removed_paths") or [])!=sorted(item["native_paths"])
+                    or native.get("rows_deleted")!=item["rows_deleted"]):
+                    raise JobBlocked("删除范围与核验时不同（可能含新增附属文件）")
+                outcome=await ops.call("library.items.delete-file",args)
+                if outcome.get("errors") or outcome.get("dry_run") or outcome.get("rows_deleted")!=1:
+                    raise JobBlocked("宿主未确认完整删除")
+                checked_media,checked_rows=await existing(ops,plan["library_id"],plan["tmdb_id"],plan["kind"])
+                if checked_media!=media_id or any(r.get("file_id")==fid for r in checked_rows):
+                    raise JobBlocked("删除后库存仍有旧文件或作品身份变化")
+            deleted.append(fid)
+            state.setdefault("deleted",[])
+            if fid not in state["deleted"]:
+                state["deleted"].append(fid)
+            await store.set(flow_key(plan),state,secret=True)
+        except JobBlocked as exc:
+            remaining.append(pending_item)
+            failed.append({"file_id":fid,"name":pending_item.get("name"),"error":exc.message})
+        except OpsError as exc:
+            remaining.append(pending_item)
+            failed.append({"file_id":fid,"name":pending_item.get("name"),"error":exc.message or "宿主接口暂时不可用"})
+    return remaining, {"deleted":deleted,"failed":failed,"retained":retained}
 
 
 async def authorize(ops,store,jobs,job_id,file_ids,token,lock):

@@ -109,12 +109,18 @@ class Ops:
             self.scanned=True
             return {"id":"job_scan","status":"failed" if self.failed else "succeeded",
                     "error":{"message":"模拟扫描失败"} if self.failed else None}
+        if name=="library.list":
+            return [{"id":12,"cloud_folders":[{"account_id":1,"remote_dir_id":"root","display_path":"网盘/日韩剧"}]}]
         if name=="library.items.delete-file":
+            row=next((r for r in self.old if r["file_id"]==args["file_id"]),None)
+            if args.get("dry_run"):
+                return {"dry_run":True,"rows_deleted":1,"errors":[],
+                        "removed_paths":[row["remote_path"]] if row else [],"freed_bytes":0}
             self.deleted.append(args["file_id"])
             self.old=[r for r in self.old if r["file_id"]!=args["file_id"]]
             for key,entries in self.pan.files.items():
                 self.pan.files[key]=[e for e in entries if e.remote_id!=str(args["file_id"])]
-            return {}
+            return {"rows_deleted":1,"errors":[]}
         raise AssertionError(name)
     async def inventory(self,ops,lib,tmdb,kind):
         rows=copy.deepcopy(self.old)
@@ -208,13 +214,14 @@ class Pure(unittest.TestCase):
 
 
 class Pipeline(unittest.IsolatedAsyncioTestCase):
-    def setup_flow(self,pl=None,pan=None,ops=None,store=None,context=None):
+    def setup_flow(self,pl=None,pan=None,ops=None,store=None,context=None,config=None):
         pl=pl or plan();pan=pan or Pan();ops=ops or Ops();store=store or Store();context=context or Context()
         ops.pan=pan
         if not pan.sources:
             pan.sources=[api.Entry(str(i+1),item["share_path"],False,item["size"],item["sha1"])
                          for i,item in enumerate(pl["items"])]
-        ctx=SimpleNamespace(logger=logging.getLogger("test"))
+        ctx=SimpleNamespace(logger=logging.getLogger("test"),
+                            config=config or SimpleNamespace(auto_cleanup_old=False,dry_run=False))
         return f.Flow(ctx,pan,ops,store,context,pl,existing=ops.inventory,wait_seconds=0,scan_seconds=1),pan,ops,store,context
 
     async def test_complete_chain_always_scans_and_verifies(self):
@@ -453,6 +460,33 @@ class Pipeline(unittest.IsolatedAsyncioTestCase):
         scans=[args for name,args in ops.calls if name=="library.scan.start"]
         self.assertEqual(scans,[{"library_id":12,"body":{"cloud_paths":["网盘/日韩剧/剧 (2026)"]}}])
 
+    async def test_auto_cleanup_deletes_verified_old_when_enabled(self):
+        old={"file_id":9,"name":"剧.2026.S01E01.mkv","size":80,"season":1,"episode":1,
+             "remote_path":"网盘/日韩剧/剧 (2026)/Season 01/剧.2026.S01E01.mkv","missing":False,
+             "cloud_only":True}
+        cfg=SimpleNamespace(auto_cleanup_old=True,dry_run=False)
+        pipeline,pan,ops,store,context=self.setup_flow(plan(old=[old]),config=cfg)
+        ops.old=[copy.deepcopy(old)];pan.files["target"]=[api.Entry("9",old["name"],False,80)]
+        result=await pipeline.run()
+        self.assertTrue(result["inventory_verified"])
+        self.assertEqual(ops.deleted,[9])
+        self.assertEqual(result["pending_delete"],[])
+        self.assertEqual(result["auto_cleanup"]["deleted"],[9])
+        self.assertNotIn(" - p115-",result["moved"][0]["name"])
+        self.assertIn("已自动清理 1 个旧文件",result["message"])
+
+    async def test_auto_cleanup_keeps_local_entity_for_native_delete(self):
+        old={"file_id":9,"name":"剧.2026.S01E01.mkv","size":80,"season":1,"episode":1,
+             "remote_path":"网盘/日韩剧/剧 (2026)/Season 01/剧.2026.S01E01.mkv","missing":False,
+             "cloud_only":False}
+        cfg=SimpleNamespace(auto_cleanup_old=True,dry_run=False)
+        pipeline,pan,ops,store,context=self.setup_flow(plan(old=[old]),config=cfg)
+        ops.old=[copy.deepcopy(old)];pan.files["target"]=[api.Entry("9",old["name"],False,80)]
+        result=await pipeline.run()
+        self.assertEqual(ops.deleted,[])
+        self.assertEqual(result["pending_delete"][0]["file_id"],9)
+        self.assertTrue(any("本地实体" in row["reason"] for row in result["auto_cleanup"]["retained"]))
+
     async def test_restore_names_conflict_never_overwrites(self):
         pipeline,pan,ops,store,context=self.setup_flow()
         pipeline.state={"items":{"1":{"moved":True,"remote_id":"1","target_id":"target",
@@ -690,6 +724,28 @@ class Requests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(JobBlocked) as caught:await runner.handle(Context(),{"request_ref":"r"})
         self.assertEqual(caught.exception.details["candidates"],[{"tmdb_id":2}])
         self.assertEqual(jobs.create.await_count,0)
+
+    async def test_mixed_request_creates_separate_child_requests(self):
+        ctx,store,jobs,ops=self.setup()
+        await store.set("input:r",{"link":"abc-1234","user":"admin"},secret=True)
+        mixed={"status":"mixed","kind":"movie","plans":[
+            {"tmdb_id":1,"kind":"movie","title":"A","year":2020,"paths":["A.mkv"],"file_count":1,"total_bytes":1},
+            {"tmdb_id":2,"kind":"movie","title":"B","year":2021,"paths":["B.mkv"],"file_count":1,"total_bytes":1}]}
+        async def build(ctx,body):
+            if body.path_filter:
+                return {"status":"ready","kind":body.kind,"tmdb_id":body.tmdb_id,"title":body.title,
+                        "year":body.year,"receive_ids":[],"items":[],"old_files":[]}
+            return mixed
+        jobs.create=AsyncMock(side_effect=[JobRef("child1",rq.JOB,"queued",True),
+                                           JobRef("child2",rq.JOB,"queued",True)])
+        runner=rq.RequestRunner(ctx,store,jobs,ops,plan_body=p.PlanBody,
+            build_plan=build,execute=AsyncMock(),push=AsyncMock())
+        result=await runner.handle(Context(),{"request_ref":"r"})
+        self.assertEqual(result["status"],"dispatched")
+        self.assertEqual(len(result["requests"]),2)
+        self.assertEqual(jobs.create.await_count,2)
+        saved=await store.get("request-state:r")
+        self.assertEqual(len(saved["mixed_children"]),2)
 
     async def test_parent_dispatch_does_not_block_worker_waiting_for_child(self):
         ctx,store,jobs,ops=self.setup()
