@@ -1,6 +1,7 @@
 """只读识别回归：真实本体名称模型 + 模拟宿主接口；不登录、不转存、不删文件。"""
 
 import asyncio
+import io
 import logging
 import os
 import unittest
@@ -492,23 +493,26 @@ class OfflineCheckpointCompatibilityTests(unittest.TestCase):
 
 class ParserPermissionsTests(unittest.IsolatedAsyncioTestCase):
     async def test_model_is_read_only_via_granted_file_interface(self):
+        # 用假的授权文件接口与假解析结果，不依赖本机是否装了模型文件（CI 里没有）。
         class Files:
             def __init__(self): self.calls=[]
             async def open(self,path,mode):
                 self.calls.append((path,mode))
-                return open(path,mode)
+                return io.BytesIO(b"model-bytes")
         files=Files()
         parser=r.CoreParser(files,logging.getLogger("test"))
         before=os.environ.get("MOVIECLAW_NER_DIR")
         try:
-            await parser.ensure()
-            await parser.ensure()
+            with patch.object(r,"parsed",return_value={"titles_en":["Mousetrap"],"year":2026}):
+                await parser.ensure()
+                await parser.ensure()
             self.assertEqual(len(files.calls),3)
             self.assertTrue(all(mode=="rb" for _,mode in files.calls))
             self.assertTrue(parser.ready)
         finally:
             parser.close()
-            if before: os.environ["MOVIECLAW_NER_DIR"]=before
+            if before is None: os.environ.pop("MOVIECLAW_NER_DIR",None)
+            else: os.environ["MOVIECLAW_NER_DIR"]=before
 
     async def test_ungranted_model_path_fails_closed(self):
         files=SimpleNamespace(open=AsyncMock(side_effect=PermissionError("未授权")))
