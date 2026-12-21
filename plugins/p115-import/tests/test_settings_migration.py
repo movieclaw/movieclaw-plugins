@@ -31,7 +31,9 @@ class Migration(unittest.IsolatedAsyncioTestCase):
                 "wecom_push_url": "https://fake.example/push/only-for-test", "dry_run": False}
 
     def active(self):
-        return {key: value for key, value in self.legacy().items() if not key.startswith("wecom_")}
+        values = {key: value for key, value in self.legacy().items() if not key.startswith("wecom_")}
+        values["auto_cleanup_old"] = False
+        return values
 
     def assert_no_retired_fields(self, cfg):
         view = cfg.view()

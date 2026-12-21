@@ -6,7 +6,7 @@
   <title>115 转存</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=0.5.4">
+  <link rel="stylesheet" href="style.css?v=0.6.2">
 </head>
 <body>
   <header class="page-header">
@@ -50,6 +50,7 @@
             <label class="settings-option"><span><b>允许电驴 / 磁力</b><small>通过 115 云下载，可能消耗离线配额。</small></span><input type="checkbox" id="setting-offline_enabled"></label>
             <label class="settings-option"><span><b>云下载失败后自动重试</b><small>失败后再尝试一次。</small></span><input type="checkbox" id="setting-offline_retry"></label>
             <label class="settings-option"><span><b>只预演，不执行入库</b><small>开启后只检查，不会转存文件。</small></span><input type="checkbox" id="setting-dry_run"></label>
+            <label class="settings-option"><span><b>自动清理洗版旧文件</b><small>新版本核验入库后，自动删除被替换的更小旧版本；含本地实体的文件仍保留。</small></span><input type="checkbox" id="setting-auto_cleanup_old"></label>
           </div>
           <p class="settings-notification small muted">转存通知使用已绑定的系统通知渠道，可在「账号 → 通知」中调整。</p>
         </details>
@@ -127,8 +128,8 @@
   </dialog>
   <div class="toast" id="toast" role="status"></div>
 
-  <script src="logic.js?v=0.5.4"></script>
-  <script src="view.js?v=0.5.4"></script>
+  <script src="logic.js?v=0.6.2"></script>
+  <script src="view.js?v=0.6.2"></script>
   <script>
   (function () {
     "use strict";
@@ -382,6 +383,13 @@
       parts.push('<div class="row"><span class="grow"><b>预演结果</b></span>'
         + '<button class="ghost chip" id="pv-close">收起</button></div>');
       parts.push('<div style="margin-top:6px">' + esc(plan.message || message || "") + "</div>");
+      if (plan.status === "mixed" && plan.plans && plan.plans.length) {
+        parts.push('<div class="small muted" style="margin-top:8px">提交后将按作品分别转存：</div>');
+        parts.push("<div class='small' style='margin-top:4px'>" + plan.plans.map((p) =>
+          '<div class="row"><span class="grow">' + esc(p.title || ("TMDB " + p.tmdb_id))
+          + (p.year ? "（" + esc(p.year) + "）" : "") + '</span><span class="muted">'
+          + Number(p.file_count || 0) + " 个文件 · " + esc(fmtSize(p.total_bytes)) + "</span></div>").join("") + "</div>");
+      }
       const items = (plan.items || []).filter((i) => i.action === "replace");
       if (items.length) {
         parts.push('<div class="small muted" style="margin-top:8px">将转存 ' + items.length + " 个文件"
@@ -405,7 +413,7 @@
           + opts.map((o) => '<button class="chip" data-pv-tmdb="' + o.tmdb_id + '" data-pv-kind="'
             + o.kind + '">' + esc(o.label) + "</button>").join("") + "</div>");
       }
-      const ready = plan.status === "ready";
+      const ready = plan.status === "ready" || plan.status === "mixed";
       const nothing = plan.status === "nothing_to_do";
       const maySubmit = ready || !!plan._chosen;
       parts.push('<div class="row" style="margin-top:10px">'
@@ -726,6 +734,6 @@
     });
   })();
   </script>
-  <script src="settings.js?v=0.5.4"></script>
+  <script src="settings.js?v=0.6.2"></script>
 </body>
 </html>

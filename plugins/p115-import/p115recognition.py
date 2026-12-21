@@ -190,11 +190,13 @@ def collect_evidence(share_title, paths, body):
     for path in paths:
         parts = PurePosixPath(path).parts
         sources = []
+        # 同一分享可能既有电影又有剧集：按每个文件自身结构选用识别类型。
+        item_kind = requested_kind or ("tv" if naming.episode_from_path(path)[1] is not None else "movie")
         # 相近作品目录与视频文件均保留，独立匹配后交叉核对，不能只读分享标题。
         for directory in reversed(parts[:-1]):
             if naming.season_from_dir(directory) is None and usable_title(clean_source(directory)):
-                sources.append(source_clues(directory, kind, "作品目录", year=year))
-        sources.append(source_clues(parts[-1] if parts else path, kind, "视频文件", year=year))
+                sources.append(source_clues(directory, item_kind, "作品目录", year=year))
+        sources.append(source_clues(parts[-1] if parts else path, item_kind, "视频文件", year=year))
         sources = [s for s in sources if s]
         groups.append((path, sources))
     return {"kind": kind, "pins": pinned, "share": share, "groups": groups,
@@ -321,41 +323,113 @@ async def recognize(ops, evidence, body):
     effective_share = authoritative or share_result
     failures = []
     group_cache = {}
+    path_matches = {}
+    path_conflicts = {}
+    excluded_hits = set()
+
+    def unique_hits(rows):
+        unique = {}
+        for hit in rows:
+            if hit:
+                unique[(hit["kind"], int(hit["tmdb_id"]))] = hit
+        return list(unique.values())
+
+    async def match_path(sources):
+        """目录线索优先于文件名别名；目录与分享标题一致时，文件名只用于解析季集，不再查标题。"""
+        directory_hits = []
+        if sources:
+            for variants in sources[:-1]:
+                hit = await source(variants)
+                if hit:
+                    directory_hits.append(hit)
+        directories = unique_hits(directory_hits)
+        if len(directories) == 1:
+            directory = directories[0]
+            directory_key = (directory["kind"], int(directory["tmdb_id"]))
+            if effective_share and (effective_share["kind"], int(effective_share["tmdb_id"])) == directory_key:
+                # 外层作品目录与分享标题一致，就是同一部作品；文件名不再参与身份识别。
+                return directory, [directory], []
+        file_hit = await source(sources[-1]) if sources else None
+        files = unique_hits([file_hit] if file_hit else [])
+        if len(directories) > 1:
+            return None, unique_hits(directories + files), unique_hits(directories + files)
+        if len(directories) == 1:
+            directory = directories[0]
+            directory_key = (directory["kind"], int(directory["tmdb_id"]))
+            if files:
+                if len(files) > 1:
+                    return None, unique_hits(directories + files), unique_hits(directories + files)
+                file_key = (files[0]["kind"], int(files[0]["tmdb_id"]))
+                if file_key == directory_key:
+                    return directory, [directory], []
+                return None, unique_hits(directories + files), unique_hits(directories + files)
+            return directory, [directory], []
+        if len(files) > 1:
+            return None, files, files
+        if len(files) == 1:
+            return files[0], files, []
+        return None, [], []
+
     for path, sources in evidence["groups"]:
         if budget_exceeded:
             break
         signature = tuple(tuple(c.key for c in variants) for variants in sources)
         if signature in group_cache:
-            matched = group_cache[signature]
+            chosen, hits, conflicts = group_cache[signature]
         else:
-            matched = []
-            for variants in sources:
-                hit = await source(variants)
-                if hit:
-                    matched.append(hit)
-            group_cache[signature] = matched
-        if matched:
-            # 目录和文件任一能够证实身份即可，二者都命中时须完全一致。
-            for hit in matched:
-                ready[(hit["kind"], int(hit["tmdb_id"]))] = hit
+            chosen, hits, conflicts = await match_path(sources)
+            group_cache[signature] = (chosen, hits, conflicts)
+        for hit in hits:
+            ready[(hit["kind"], int(hit["tmdb_id"]))] = hit
+        if conflicts:
+            path_conflicts[path] = conflicts
+        elif chosen is not None:
+            path_matches[path] = chosen
         elif effective_share and not sources:
-            pass
+            path_matches[path] = effective_share
         elif effective_share and authoritative and not candidates:
             # 明确编号已通过本体核验，文件没有冲突候选时可作为身份锚。
-            pass
+            path_matches[path] = effective_share
         elif effective_share and evidence["explicit_title"] and not candidates:
             # 用户明确片名 + 无其他可证实身份：允许明确输入兜底，不适用于多部片冲突。
-            pass
+            path_matches[path] = effective_share
         else:
             failures.append(path)
 
-    if len(ready) > 1:
+    used_keys = {(hit["kind"], int(hit["tmdb_id"])) for hit in path_matches.values()}
+    ready = {key: hit for key, hit in ready.items() if key not in excluded_hits or key in used_keys}
+    if path_conflicts:
+        names = "、".join(sorted(path_conflicts)[:4])
         candidates.extend(candidate_of(hit) for hit in ready.values())
         return {"status": "ambiguous", "kind": kind, "candidates": merge_candidates(candidates),
-                "recognition": trace, "message": "目录、分享标题或视频文件识别出了不同作品，已停止混合转存；请分别提供作品目录链接"}
+                "recognition": trace,
+                "message": f"文件「{names}」同时匹配到不同作品，无法安全拆分；请分别提供作品目录链接"}
     if budget_exceeded:
         return {"status": "ambiguous", "kind": kind, "candidates": merge_candidates(candidates),
                 "recognition": trace, "message": "独立识别线索过多，未完成全部文件的身份核对；请按作品拆分链接"}
+    if len(ready) > 1:
+        path_keys = {(hit["kind"], int(hit["tmdb_id"])) for hit in path_matches.values()}
+        share_only = any(key not in path_keys for key in ready)
+        can_split = (not authoritative and not evidence["explicit_title"] and not share_only
+                     and not failures and len(path_keys) == len(ready))
+        if can_split:
+            order = {path: index for index, (path, _) in enumerate(evidence["groups"])}
+            works = []
+            for key, hit in ready.items():
+                paths = [path for path, match in path_matches.items()
+                         if (match["kind"], int(match["tmdb_id"])) == key]
+                if not paths:
+                    continue
+                paths.sort(key=lambda value: order.get(value, len(order)))
+                works.append({**candidate_of(hit), "paths": paths})
+            works.sort(key=lambda work: order.get(work["paths"][0], len(order)))
+            return {"status": "mixed", "kind": kind, "works": works, "recognition": trace,
+                    "message": "识别出不同作品，将分别转存：" + "、".join(
+                        f"《{work['title']}》{('（' + str(work['year']) + '）') if work.get('year') else ''}（{len(work['paths'])} 个文件）"
+                        for work in works)}
+        candidates.extend(candidate_of(hit) for hit in ready.values())
+        return {"status": "ambiguous", "kind": kind, "candidates": merge_candidates(candidates),
+                "recognition": trace, "message": "目录、分享标题或视频文件识别出了不同作品，已停止混合转存；请分别提供作品目录链接"}
     if failures:
         candidates.extend(candidate_of(hit) for hit in ready.values())
         return {"status": "ambiguous" if candidates else "not_found", "kind": kind,
