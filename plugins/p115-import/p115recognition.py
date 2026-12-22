@@ -13,12 +13,13 @@ from functools import lru_cache
 from pathlib import PurePosixPath
 
 import p115naming as naming
+from p115speed import PARALLEL
 from movieclaw_enrich import enrich
 from movieclaw_sdk.ops import OpsError
 
 MODEL_DIRECTORY = "/app/models/torrent-ner"
 MODEL_FILES = ("model.int8.onnx", "tokenizer.json", "labels.json")
-MAX_RESOLVE_CALLS = 18
+MAX_RESOLVE_CALLS = 200
 _PIN = re.compile(r"(?i)(?<![a-z0-9])tmdb(?:id)?\s*[-=:：]\s*([1-9]\d{0,9})(?!\d)")
 _PIN_GROUP = re.compile(r"(?i)[\[{(]\s*tmdb(?:id)?\s*[-=:：]\s*\d+\s*[\]})]")
 _AD_GROUP = re.compile(r"[\[【](?:[^\]】]*(?:公众号|公眾號|资源分享|資源分享|www\.|https?://|关注|關注|转自|轉自|严禁|嚴禁)[^\]】]*)[\]】]", re.I)
@@ -165,9 +166,11 @@ def source_clues(text, kind, origin, *, year=None, explicit=False):
 
 
 def collect_evidence(share_title, paths, body):
+    # 115 的标题经常由「某剧等N个文件」拼成，完全排除。真实内容里的编号标签
+    # 仅是消除同名歧义的证据；必须先独立解析作品，不能拿它强套整包身份。
     paths = [str(p).replace("\\", "/") for p in paths]
     pinned = []
-    for text in [share_title, *paths]:
+    for text in paths:
         for match in _PIN.finditer(text or ""):
             value = int(match.group(1))
             if value not in pinned:
@@ -179,20 +182,20 @@ def collect_evidence(share_title, paths, body):
         raise ValueError("类型只能是 movie 或 tv")
     kind = requested_kind or ("tv" if has_episodes else None)
     if not kind:
-        texts = [share_title, *paths]
+        texts = list(paths)
         declared_tv = any(re.search(r"全\s*\d+\s*集|第\s*[0-9一二三四五六七八九十]+\s*季|[\[【](?:韩剧|韓劇|日剧|日劇|美剧|美劇|剧集|劇集)[\]】]", text) for text in texts)
         votes = [parsed(clean_source(PurePosixPath(p).name)).get("media_type") for p in paths]
         kind = "tv" if declared_tv or votes.count("tv") > votes.count("movie") else "movie"
     year = getattr(body, "year", None)
     explicit_title = (getattr(body, "title", None) or "").strip()
-    share = source_clues(explicit_title or share_title, kind, "指定片名" if explicit_title else "分享标题", year=year, explicit=bool(explicit_title))
+    share = source_clues(explicit_title, kind, "指定片名", year=year, explicit=bool(explicit_title)) if explicit_title else []
     groups = []
     for path in paths:
         parts = PurePosixPath(path).parts
         sources = []
         # 同一分享可能既有电影又有剧集：按每个文件自身结构选用识别类型。
         item_kind = requested_kind or ("tv" if naming.episode_from_path(path)[1] is not None else "movie")
-        # 相近作品目录与视频文件均保留，独立匹配后交叉核对，不能只读分享标题。
+        # 相近作品目录与视频文件均保留，独立匹配后交叉核对。
         for directory in reversed(parts[:-1]):
             if naming.season_from_dir(directory) is None and usable_title(clean_source(directory)):
                 sources.append(source_clues(directory, item_kind, "作品目录", year=year))
@@ -230,14 +233,10 @@ async def recognize(ops, evidence, body):
     budget_exceeded = False
     authoritative = None
 
-    async def query(clue, select=None):
-        nonlocal budget_exceeded
-        key = (clue.key, select)
-        if key in cache:
-            return cache[key]
-        if len(cache) >= MAX_RESOLVE_CALLS:
-            budget_exceeded = True
-            return None
+    prefetched = {}
+    calls = 0
+
+    async def resolve_one(clue, select=None):
         payload = {"kind": clue.kind, "title": clue.title, "hint": clue.title}
         if clue.year:
             payload["year"] = clue.year
@@ -245,13 +244,28 @@ async def recognize(ops, evidence, body):
             payload.update(selected_tmdb_id=int(select), selected_kind=clue.kind)
         # 原始目录/发布名作副标题，留给本体抽取中英文备选词，不先截坏。
         payload["subtitle"] = clue.source
-        try:
-            result = await ops.call("dl.resolve-target", payload)
-        except OpsError as exc:
-            if select and exc.status == 400:
-                result = {"status": "not_found", "candidates": []}
-            else:
-                raise
+        return await ops.call("dl.resolve-target", payload)
+
+    async def query(clue, select=None):
+        nonlocal budget_exceeded, calls
+        key = (clue.key, select)
+        if key in cache:
+            return cache[key]
+        pending = (clue.key, clue.source, select)
+        if pending in prefetched:
+            result = prefetched.pop(pending)
+        else:
+            if calls >= MAX_RESOLVE_CALLS:
+                budget_exceeded = True
+                return None
+            calls += 1
+            try:
+                result = await resolve_one(clue, select)
+            except OpsError as exc:
+                if select and exc.status == 400:
+                    result = {"status": "not_found", "candidates": []}
+                else:
+                    raise
         result = result or {"status": "not_found"}
         cache[key] = result
         trace.append({"origin": clue.origin, "title": clue.title, "year": clue.year,
@@ -299,11 +313,9 @@ async def recognize(ops, evidence, body):
                     return None
         return None
 
-    if len(evidence["pins"]) > 1 and not selected:
-        return {"status": "ambiguous", "kind": kind, "candidates": [], "recognition": trace,
-                "message": "分享里的 TMDB 标记互相冲突，已停止转存；请确认作品或分别提供作品目录链接"}
-
-    pin = selected or (evidence["pins"][0] if evidence["pins"] else None)
+    # 只有用户明确选择的编号可以锚定身份；真实目录里的 tmdb 标签仅作内容证据，
+    # 不允许一部作品的标签覆盖同批其它作品。
+    pin = int(selected) if selected else None
     if pin:
         # 编号是原始证据/用户确认；先向宿主取正式资料再进入同一条路由预检。
         details = await ops.call("discover.get-title-details", {"title_ref": f"tmdb:{kind}:{int(pin)}"})
@@ -319,7 +331,9 @@ async def recognize(ops, evidence, body):
         # 之后每个文件仍独立检查，不把一个编号强套给整个合集。
         selected = None
 
-    share_result = await source(evidence["share"])
+    # 分享标题不检索、不作为识别依据，也不阻止多作品按内容拆分。
+    # 用户明确输入的片名是独立输入，仍须通过宿主的作品与分库核验。
+    share_result = await source(evidence["share"]) if evidence["explicit_title"] else None
     effective_share = authoritative or share_result
     failures = []
     group_cache = {}
@@ -335,7 +349,11 @@ async def recognize(ops, evidence, body):
         return list(unique.values())
 
     async def match_path(sources):
-        """目录线索优先于文件名别名；目录与分享标题一致时，文件名只用于解析季集，不再查标题。"""
+        """目录是作品归属的主证据；明确目录内的文件名只用于季集、体积和命名。
+
+        中文目录中的英文别名常与其它作品同名，不应再次把文件名单独搜索成
+        另一部作品。没有可用作品目录时，才直接根据文件名识别并分组。
+        """
         directory_hits = []
         if sources:
             for variants in sources[:-1]:
@@ -343,32 +361,33 @@ async def recognize(ops, evidence, body):
                 if hit:
                     directory_hits.append(hit)
         directories = unique_hits(directory_hits)
+        if len(directories) > 1:
+            return None, directories, directories
         if len(directories) == 1:
-            directory = directories[0]
-            directory_key = (directory["kind"], int(directory["tmdb_id"]))
-            if effective_share and (effective_share["kind"], int(effective_share["tmdb_id"])) == directory_key:
-                # 外层作品目录与分享标题一致，就是同一部作品；文件名不再参与身份识别。
-                return directory, [directory], []
+            return directories[0], directories, []
         file_hit = await source(sources[-1]) if sources else None
         files = unique_hits([file_hit] if file_hit else [])
-        if len(directories) > 1:
-            return None, unique_hits(directories + files), unique_hits(directories + files)
-        if len(directories) == 1:
-            directory = directories[0]
-            directory_key = (directory["kind"], int(directory["tmdb_id"]))
-            if files:
-                if len(files) > 1:
-                    return None, unique_hits(directories + files), unique_hits(directories + files)
-                file_key = (files[0]["kind"], int(files[0]["tmdb_id"]))
-                if file_key == directory_key:
-                    return directory, [directory], []
-                return None, unique_hits(directories + files), unique_hits(directories + files)
-            return directory, [directory], []
-        if len(files) > 1:
-            return None, files, files
         if len(files) == 1:
             return files[0], files, []
         return None, [], []
+
+    # 多作品整包只预取本来就会读取的第一条目录线索；之后仍逐路径裁决。
+    if not pin:
+        first = {}
+        for _, sources in evidence['groups']:
+            if sources and sources[0]:
+                clue=sources[0][0]
+                first.setdefault(clue.key,clue)
+        if 1 < len(first) <= MAX_RESOLVE_CALLS:
+            unique=list(first.values())
+            for offset in range(0,len(unique),PARALLEL):
+                group=unique[offset:offset+PARALLEL]
+                results=await asyncio.gather(*(resolve_one(c) for c in group),return_exceptions=True)
+                calls+=len(group)
+                for clue,result in zip(group,results):
+                    if isinstance(result,BaseException):
+                        raise result
+                    prefetched[clue.key,clue.source,None]=result
 
     for path, sources in evidence["groups"]:
         if budget_exceeded:
@@ -385,14 +404,12 @@ async def recognize(ops, evidence, body):
             path_conflicts[path] = conflicts
         elif chosen is not None:
             path_matches[path] = chosen
-        elif effective_share and not sources:
-            path_matches[path] = effective_share
-        elif effective_share and authoritative and not candidates:
-            # 明确编号已通过本体核验，文件没有冲突候选时可作为身份锚。
-            path_matches[path] = effective_share
         elif effective_share and evidence["explicit_title"] and not candidates:
-            # 用户明确片名 + 无其他可证实身份：允许明确输入兜底，不适用于多部片冲突。
+            # 仅限用户另行补充的片名，115 页面标题永远不会走到这里。
             path_matches[path] = effective_share
+        elif authoritative and not candidates:
+            # 人工确认过的作品允许文件保持真实归属；页面标题仍完全不参与。
+            path_matches[path] = authoritative
         else:
             failures.append(path)
 
@@ -407,6 +424,36 @@ async def recognize(ops, evidence, body):
     if budget_exceeded:
         return {"status": "ambiguous", "kind": kind, "candidates": merge_candidates(candidates),
                 "recognition": trace, "message": "独立识别线索过多，未完成全部文件的身份核对；请按作品拆分链接"}
+    if (failures and path_matches and not authoritative
+            and not evidence["explicit_title"] and not path_conflicts):
+        # 大合集里一、两个无法确认的独立作品目录，不应拖住其余已确认作品。
+        # 只按真实的顶层作品目录隔离待处理组；散文件或目录交错时仍整批停下。
+        recognized_roots = {path.split("/", 1)[0] for path in path_matches if "/" in path}
+        unresolved = {}
+        for path in failures:
+            if "/" not in path:
+                unresolved = {}
+                break
+            root = path.split("/", 1)[0]
+            if root in recognized_roots:
+                unresolved = {}
+                break
+            unresolved.setdefault(root, []).append(path)
+        if unresolved and len(path_matches) + len(failures) == len(evidence["groups"]):
+            order = {path: index for index, (path, _) in enumerate(evidence["groups"])}
+            works = []
+            for key, hit in ready.items():
+                paths = sorted((path for path, match in path_matches.items()
+                                if (match["kind"], int(match["tmdb_id"])) == key),
+                               key=lambda value: order.get(value, len(order)))
+                if paths:
+                    works.append({**candidate_of(hit), "paths": paths})
+            works.sort(key=lambda work: order.get(work["paths"][0], len(order)))
+            pending = [{"directory": root, "paths": sorted(paths, key=lambda value: order[value])}
+                       for root, paths in sorted(unresolved.items(), key=lambda pair: order[pair[1][0]])]
+            return {"status": "mixed", "kind": kind, "works": works, "pending_works": pending,
+                    "recognition": trace,
+                    "message": f"已确认 {len(works)} 部作品，将分别整理；另有 {len(pending)} 个作品目录待确认，文件继续留在暂存"}
     if len(ready) > 1:
         path_keys = {(hit["kind"], int(hit["tmdb_id"])) for hit in path_matches.values()}
         share_only = any(key not in path_keys for key in ready)
@@ -427,11 +474,17 @@ async def recognize(ops, evidence, body):
                     "message": "识别出不同作品，将分别转存：" + "、".join(
                         f"《{work['title']}》{('（' + str(work['year']) + '）') if work.get('year') else ''}（{len(work['paths'])} 个文件）"
                         for work in works)}
-        candidates.extend(candidate_of(hit) for hit in ready.values())
+        # 检查过的未命中查询不应把正常拆分误判为「额外作品」。
+        candidates = [candidate_of(hit) for hit in ready.values()]
         return {"status": "ambiguous", "kind": kind, "candidates": merge_candidates(candidates),
-                "recognition": trace, "message": "目录、分享标题或视频文件识别出了不同作品，已停止混合转存；请分别提供作品目录链接"}
+                "recognition": trace, "message": "目录或文件识别出了不同作品，暂存已保留，待确认各作品的归属"}
     if failures:
-        candidates.extend(candidate_of(hit) for hit in ready.values())
+        # 已有明确归属时，不把其它文件的无关候选误算成冲突；
+        # 一个作品都没有时，保留宿主返回的真实候选供页面消歧。
+        if ready:
+            return {"status": "ambiguous", "kind": kind,
+                    "candidates": [candidate_of(hit) for hit in ready.values()], "recognition": trace,
+                    "message": f"还有 {len(failures)} 个文件不能确定作品，未整理；请为这些内容补充片名和年份，或按作品目录分别提交，不需要 TMDB 编号"}
         return {"status": "ambiguous" if candidates else "not_found", "kind": kind,
                 "candidates": merge_candidates(candidates), "recognition": trace,
                 "message": f"还有 {len(failures)} 个文件不能确定作品，未转存；请补充片名和年份"
@@ -443,4 +496,4 @@ async def recognize(ops, evidence, body):
     return {"status": "ambiguous" if candidates else "not_found", "kind": kind,
             "candidates": merge_candidates(candidates), "recognition": trace,
             "message": "找到候选但不能可靠确定作品，请确认片名和年份后重试" if candidates else
-                       "已检查分享标题、作品目录和视频文件，仍未找到可确认的作品；请补充片名（有年份请一起发），不需要 TMDB 编号"}
+                       "已检查作品目录和视频文件，仍未找到可确认的作品；请为无法识别的内容补充片名和年份，或按作品目录分别提交，不需要 TMDB 编号"}

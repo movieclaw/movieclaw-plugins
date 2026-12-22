@@ -3,6 +3,7 @@ import posixpath
 import re
 from movieclaw_sdk.jobs import JobBlocked
 import p115batch as batch
+import p115subs as sidecars
 
 async def inspect_names(pan, plan, state, result):
     if not result.get("inventory_verified"):
@@ -32,6 +33,14 @@ async def inspect_names(pan, plan, state, result):
         out.append({"remote_id":entry.remote_id,"old_name":old,"current_name":entry.name,
                     "canonical_name":canonical,"needs_rename":entry.name!=canonical,
                     "size":entry.size,"target_id":cid,"canonical_path":posixpath.join(posixpath.dirname(moved["path"]),canonical)})
+        companions=sidecars.restore_rows(cp,old,canonical,rows)
+        if companions is None:
+            raise JobBlocked('已有同名字幕，视频与字幕均保留原名，不覆盖')
+        for row,_ in companions:
+            actual=next(e.name for e in rows if e.remote_id==row['remote_id'])
+            out.append({'remote_id':row['remote_id'],'old_name':row['from_name'],'current_name':actual,
+                        'canonical_name':row['name'],'needs_rename':actual!=row['name'],'size':row['size'],
+                        'target_id':cid,'subtitle':True,'canonical_path':posixpath.join(posixpath.dirname(moved['path']),row['name'])})
     return out
 
 async def repair_names(pan, rows, context=None):

@@ -46,6 +46,7 @@ async function main(){
  assert.equal($('settings-save').disabled,true);
  assert.equal($('settings-reset').hidden,true);
  assert.equal($('setting-app_id').value,'123');
+ assert.equal($('setting-api_speed').value,'balanced');
  await $('settings-form').onsubmit({preventDefault(){}});
  assert(!calls.some(c=>c.method==='PUT'),'没有修改不保存');
  $('setting-offline_retry').checked=true; $('settings-form').events.change();
@@ -62,6 +63,10 @@ async function main(){
  assert.deepEqual(put.body,{values:{offline_retry:true}},'只更新修改字段，不需要旧的企微地址和接收人');
  assert(confirms[0].includes('立即生效'));
  assert.equal($('settings-save').disabled,true);
+ $('setting-api_speed').value='fast';$('settings-form').events.change();
+ await $('settings-form').onsubmit({preventDefault(){}});
+ assert.deepEqual(calls.filter(c=>c.method==='PUT').at(-1).body,{values:{api_speed:'fast'}});
+ assert.equal($('setting-api_speed').value,'fast');
  await $('login-web-start').onclick();
  assert.equal($('login-web-qr').hidden,false);
  assert.equal(calls.find(c=>c.url.endsWith('/auth/web/start')).body.app,'鸿蒙端');
