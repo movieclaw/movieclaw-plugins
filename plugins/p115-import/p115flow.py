@@ -15,8 +15,11 @@ from movieclaw_sdk.jobs import JobBlocked, JobRetry
 from movieclaw_sdk.ops import OpsError
 
 import p115api as api
+import p115fast as fast
+import p115speed as speed
 import p115batch as batch
 import p115naming as naming
+import p115subs as sidecars
 from p115compat import cloud_scan_body, poll_interval
 
 
@@ -165,7 +168,7 @@ def _pick_video(entries):
     return max(videos, key=lambda e: int(e.size or 0)) if videos else None
 
 
-SUBTITLE_EXTS = (".srt", ".ass", ".ssa", ".vtt", ".sub", ".sup")
+SUBTITLE_EXTS = sidecars.EXTS
 #: 小于这个体积的残留视为种子自带的广告/说明/样张，可以随暂存目录一起清掉。
 #: 正常影视文件远大于它，所以不会把真正的视频当成垃圾。
 LEFTOVER_JUNK_BYTES = 5 * 1024 * 1024
@@ -306,6 +309,9 @@ class Flow:
             await asyncio.sleep(min(1, max(.001,until-time.monotonic())))
 
     async def walk(self, cid):
+        if self.plan.get("stage"):
+            from p115stage import staged_files
+            return await staged_files(self.pan, self.plan["stage"], self.context)
         out = []
         seen = set()
         folders = self.folders = {}
@@ -340,10 +346,12 @@ class Flow:
         moved = list(self.state.get("moved",{}).values())
         rows = await self.read_inventory()
         found, missing = matching_rows(moved, rows)
+        own = cloud_scan_body(self.plan)
         if not missing:
+            await fast.scanned(self.store,self.plan,own['cloud_paths'])
             return found, rows
-        body = cloud_scan_body(self.plan)
-        await self.step("index", "文件已归位，只扫描本次作品的网盘目录并核验库存")
+        body = await fast.scopes(self.store,self.plan,own)
+        await self.step("index", f"文件已归位，仅扫描本批同库的 {len(body['cloud_paths'])} 个作品目录并核验库存")
         scan_id = self.state.get("scan_job_id")
         if scan_id:
             try:
@@ -374,6 +382,10 @@ class Flow:
                     await self.sleep(min(poll_interval(unchanged), max(.001,end-time.monotonic())))
                     unchanged += 1
                     continue
+                if exc.status in (400,404,422) and len(body['cloud_paths'])>1:
+                    # 其他作品目录失效不得影响本作品的核验。
+                    body=own
+                    continue
                 if exc.status in (400,422):
                     raise JobBlocked("网盘范围扫描被拒绝，未退回整库扫描；请核对作品目录及宿主版本") from exc
                 raise
@@ -381,9 +393,10 @@ class Flow:
             if not scan_id:
                 raise JobRetry("媒体库未返回扫描任务，文件已保留",delay_seconds=20)
             self.state["scan_job_id"] = scan_id
-            self.state["scan_scope"] = body["cloud_paths"]
+            self.state["scan_scope"] = body["cloud_paths"] if ref.get('created') is not False else []
             await self.save()
         await wait_scan(self.ops,scan_id,self.context,deadline=self.scan_seconds)
+        await fast.scanned(self.store,self.plan,self.state.get('scan_scope') or [])
         rows = await self.read_inventory()
         found, missing = matching_rows(moved, rows)
         if missing:
@@ -392,7 +405,25 @@ class Flow:
             raise JobRetry(f"已归位，但还有 {len(missing)} 个文件未被媒体库核验，稍后自动重查",delay_seconds=30)
         return found, rows
 
-    async def run(self):
+    def placement_signature(self):
+        # 只有已逐 ID 回读的、无后续写操作的完整批次可以直接进入台账核验。
+        if (not self.plan.get('scan_group') or not self.plan.get('stage') or self.plan.get('old_files')
+                or self.state.get('subtitle_pending') or not self.state.get('moved')):
+            return None
+        for item in self.plan['items']:
+            if item['action']!='replace':
+                continue
+            fid = str(item['share_id'])
+            cp = self.state['items'].get(fid) or {}
+            moved = self.state['moved'].get(fid)
+            if (not cp.get('moved') or cp.get('remote_id')!=fid or not moved or cp.get('restore_to')
+                    or cp.get('subtitle_restore') or cp.get('target_name')!=moved.get('name')
+                    or cp.get('actual_size')!=moved.get('size')
+                    or any(not cp.get('subtitles',{}).get(sub,{}).get('moved') for sub in item['subs'])):
+                return None
+        return digest([self.plan,self.state['items'],self.state['moved']])
+
+    async def run(self, *, defer_scan=False):
         self.state = await self.store.get(self.key,default={}) or {}
         self.ctx.logger.info("恢复转存检查点：key=%s probe_ready=%s staging_id=%s",
                              self.key, self.state.get("probe_ready"), self.state.get("staging_id"))
@@ -408,12 +439,55 @@ class Flow:
         self.state.setdefault("moved",{})
         self.state.setdefault("deleted",[])
         self.state.setdefault("subtitle_pending",[])
+        stage = plan.get("stage")
+        source_snapshot = None
+        if stage:
+            from p115stage import check_root, check_batch, separate
+            if getattr(self.ctx.config, 'dry_run', False):
+                raise JobBlocked("当前为只预演模式，已暂存文件未整理")
+            binding = stage.get('binding')
+            if not binding or plan['cloud_account_id'] != binding['account'] or self.state.get('staging_id', stage['cid']) != stage['cid']:
+                raise JobBlocked('暂存账号或批次编号不一致，已暂停')
+            libraries = await self.ops.call('library.list', {'scope':'all'})
+            separate(binding,libraries)
+            library = next((r for r in libraries if r.get('id')==plan['library_id']),None)
+            mounted = (library or {}).get('cloud_folders') or []
+            primary = next((f for f in mounted if f.get('is_primary')),None) or (mounted[0] if mounted else {})
+            if (int(primary.get('account_id') or 0)!=binding['account']
+                    or str(primary.get('remote_dir_id'))!=str(plan['cloud_root_id'])
+                    or primary.get('display_path')!=plan['cloud_root_path'] or '115' not in str(primary.get('backend','115'))):
+                raise JobBlocked('目标媒体库挂载已变化，未继续写入或清理')
+            proof = self.state.get('placement_proof') or {}
+            if (not defer_scan and proof.get('signature') and proof['signature']==self.placement_signature()
+                    and 0 <= time.time()-proof.get('at',0) <= 1800):
+                await self.step('verify','按已归位的文件清单逐项核对媒体库')
+                # 无重命名、无清理；签名不取代库存。失败重试必须重新核实网盘。
+                self.state.pop('placement_proof',None)
+                await self.save()
+                found,rows=await self.verify_inventory()
+                if all(row.get('cloud_only') for row in found.values()):
+                    return await self.finish_verified(plan,stage,stage['cid'],found,rows)
+            source_snapshot = await speed.source_snapshot(self.pan,stage,self.context)
+            if source_snapshot is None:
+                await check_root(self.pan,binding)
+                await check_batch(self.pan,stage)
+            self.state.update(staging_id=stage['cid'], submitted=True)
+            for item in want:
+                src = stage['entries'][item['share_path']]
+                ident = str(item['share_id'])
+                if src['remote_id'] != ident:
+                    raise JobBlocked('暂存文件编号与计划不一致')
+                cp = self.state['items'].setdefault(ident, dict(src))
+                if cp.get('remote_id') != ident:
+                    raise JobBlocked('暂存文件检查点不一致')
+                for sub in item.get('subs', []):
+                    cp.setdefault('subtitles', {}).setdefault(sub, dict(stage['entries'][sub]))
         # 真正获得写锁后重新读取库存，不能执行排队前已经过时的比体积结果。
         live_rows=await self.read_inventory()
         for item in want:
             ident=str(item.get("share_id") or item.get("info_hash") or digest(item))
             cp=self.state["items"].get(ident) or {}
-            if cp.get("remote_id"):
+            if cp.get("remote_id") and (not stage or cp.get("target_name") or cp.get("moved")):
                 continue
             unit=(int(item.get("season") or 0),int(item.get("episode") or 0))
             live=[r for r in live_rows if not r.get("missing") and
@@ -425,7 +499,7 @@ class Flow:
         if not want:
             result={"status":"nothing_to_do","title":plan["title"],"library_id":plan["library_id"],
                     "media_item_id":self.state.get("media_item_id"),"moved":[],"deleted":[],
-                    "message":"执行前复核：库存已有同样大或更大版本，本次不重复转存"}
+                    "message":"库存已有同样大或更大版本，文件保留在暂存" if stage else "执行前复核：库存已有同样大或更大版本，本次不重复转存"}
             self.state["result"]=result
             await self.save()
             return result
@@ -523,7 +597,10 @@ class Flow:
             files,tasks=[],{}
             await self.wait_cloud(todo,staging)
             # 重新读一次暂存与云下载回执，拿最终落地结果归位。
-            files=await self.walk(staging)
+            files=source_snapshot if source_snapshot is not None else await self.walk(staging)
+            by_remote={e.remote_id:e for e in files if not e.is_dir}
+            if len(by_remote)!=sum(not e.is_dir for e in files):
+                raise JobBlocked('本批暂存目录存在重复文件编号，未继续改名或移动')
             tasks=await self.offline_index() if offline else {}
             taken={cp["remote_id"] for cp in self.state["items"].values() if cp.get("remote_id")}
             waiting=[]
@@ -531,7 +608,7 @@ class Flow:
             prepared=[]
             for index,(ident,item,cp) in enumerate(todo):
                 await self.step("organize",f"核对批量归位计划 {index+1}/{len(todo)}",index+1,len(todo))
-                entry=next((e for e in files if e.remote_id==cp.get("remote_id")),None)
+                entry=by_remote.get(cp.get("remote_id"))
                 task=None
                 if entry is None and not cp.get("remote_id"):
                     if offline:
@@ -580,7 +657,13 @@ class Flow:
             if prepared:
                 await self.step("organize",f"批量改名并按目标季目录归位 {len(prepared)} 个视频")
                 rows=[self.operation_row(cp) for _,_,cp in prepared]
-                await batch.renamed(self.pan,rows,context=self.context,save=self.save)
+                rename_rows=rows
+                if stage:
+                    batch.validate_rows(rows)
+                    # 已是目标名的文件无需先进入改名器；移动器仍实时复查来源、目标及落地结果。
+                    rename_rows=[row for row in rows if by_remote[row['remote_id']].name!=row['name']]
+                if rename_rows:
+                    await batch.renamed(self.pan,rename_rows,context=self.context,save=self.save)
                 by_id={str(cp["remote_id"]):(ident,item,cp) for ident,item,cp in prepared}
                 async def record_confirmed(done):
                     for row in done:
@@ -609,8 +692,18 @@ class Flow:
             return result
         # 字幕与视频同样可恢复：只处理本批已确认的视频，不清掉失败内容。
         await self.subtitles_batch(want,staging)
+        if defer_scan and stage and plan.get('scan_group'):
+            signature=self.placement_signature()
+            if signature:
+                self.state['placement_proof']={'signature':signature,'at':time.time()}
+            await self.save()
+            await fast.register_scan(self.store,plan)
+            return {'status':'placed','inventory_verified':False}
         await self.step("verify","核对媒体库中的作品、季集、路径和文件体积")
         found,rows=await self.verify_inventory()
+        return await self.finish_verified(plan,stage,staging,found,rows)
+
+    async def finish_verified(self,plan,stage,staging,found,rows):
         # 转存授权不包含删除：先核验新文件，旧文件另列清单、独立确认后再处理。
         pending_delete=[]
         delete_failed=[]
@@ -639,14 +732,22 @@ class Flow:
                 pending_delete,auto_cleanup_summary=await old_cleanup.auto_cleanup(
                     self.ops,self.store,self.plan,self.state,self.context,self.existing,pending_delete)
         renamed=await self.restore_names()
+        subtitle_count=sum(1 for cp in self.state['items'].values() if cp.get('moved')
+                           for sc in cp.get('subtitles',{}).values() if sc.get('moved'))
+        unassigned=plan.get('subtitle_unmatched') or []
         # 视频与字幕都归位后，本批暂存连同种子自带的小广告一起清掉；
         # 只要暂存里还有视频或字幕没归位，整个目录原样保留。
-        await self.step("cleanup","视频与字幕已归位，清理本批暂存目录")
-        cleanup=await self.cleanup_staging(staging)
+        if stage:
+            # 单部作品从不清理整包或用户的公共目录。未归位内容一律保留。
+            cleanup = {"status":"retained", "reason":"统一暂存，保留批次目录及未选中文件"}
+        else:
+            await self.step("cleanup","视频与字幕已归位，清理本批暂存目录")
+            cleanup=await self.cleanup_staging(staging)
         self.finish_phase()
         result={"status":"done","title":plan["title"],"request_ref":plan.get("request_ref"),"library_id":plan["library_id"],
             "library_name":plan.get("library_name"),"media_item_id":self.state.get("media_item_id"),
             "moved":list(self.state["moved"].values()),"deleted":self.state["deleted"],
+            "subtitle_count":subtitle_count, "subtitle_unmatched":unassigned,
             "delete_failed":delete_failed,"pending_delete":pending_delete,"auto_cleanup":auto_cleanup_summary,"subtitle_pending":self.state["subtitle_pending"],
             "skipped":plan.get("skipped") or [],"not_ready":[],"failed_downloads":[],
             "scan_job_id":self.state.get("scan_job_id"),"inventory_verified":True,
@@ -656,6 +757,8 @@ class Flow:
                        "connection_pool_requests_delta":getattr(self.pan,"request_count",0)-self.requests_at},
             "renamed":renamed,"name_restore_pending":self.state.get("name_restore_pending",[]),
             "message":f"《{plan['title']}》已由 MovieClaw 核验入库 {len(self.state['moved'])} 个文件"
+                      +(f"；{subtitle_count} 个外挂字幕已同名归位" if subtitle_count else "")
+                      +(f"；本批 {len(unassigned)} 个字幕归属不明，已留在暂存" if unassigned else "")
                       +(f"；{len(self.state['subtitle_pending'])} 个字幕暂未归位，已保留" if self.state['subtitle_pending'] else "")
                       +(f"；已自动清理 {len((auto_cleanup_summary or {}).get('deleted') or [])} 个旧文件"
                         if (auto_cleanup_summary or {}).get('deleted') else "")
@@ -723,6 +826,13 @@ class Flow:
                 continue
             if entry.name not in (cp["target_name"],canonical):
                 raise JobBlocked("洗版新文件被外部改名，未继续修改")
+            companions=sidecars.restore_rows(cp, cp['target_name'], canonical, entries)
+            if companions is None:
+                pending.append({'name':canonical,'reason':'字幕规范名已被占用，视频和字幕一起保留临时名'})
+                continue
+            if companions:
+                # 视频还原后若断线，下一次按原编号补做同一组字幕，不重复移动。
+                cp['subtitle_restore']=[row for row,_ in companions]
             row={"remote_id":entry.remote_id,"source_id":cid,"from_name":cp["target_name"],
                  "name":canonical,"size":entry.size}
             rows.append(row)
@@ -739,6 +849,22 @@ class Flow:
                 renames.append({"from":cp.get("previous_name") or "","to":row["name"]})
                 self.state.pop("scan_job_id",None)
         await batch.renamed(self.pan,rows,context=self.context,save=self.save,confirmed=record_restored)
+        subtitle_rows=[]
+        subtitle_checkpoints={}
+        for cp in (self.state.get('items') or {}).values():
+            if cp.get('restore_to') or not cp.get('subtitle_restore'):
+                continue
+            for sub in cp.get('subtitles',{}).values():
+                if sub.get('moved'):
+                    subtitle_checkpoints[sub['remote_id']]=(cp,sub)
+            subtitle_rows.extend(cp['subtitle_restore'])
+        async def record_sidecars(done):
+            for row in done:
+                cp, sub=subtitle_checkpoints[row['remote_id']]
+                sub['target_name']=row['name']
+                cp['subtitle_restore']=[r for r in cp['subtitle_restore'] if r['remote_id']!=row['remote_id']]
+        if subtitle_rows:
+            await batch.renamed(self.pan, subtitle_rows, context=self.context, save=self.save, confirmed=record_sidecars)
         self.state["name_restore_pending"]=pending
         await self.save()
         if renames:
@@ -785,9 +911,10 @@ class Flow:
                     arrived=next((e for e in destination if e.remote_id==subcp["remote_id"]),None)
                     if arrived:
                         expected=subcp.get("target_name") or arrived.name
-                        if arrived.is_dir or arrived.name!=expected or (subcp.get("actual_size") and arrived.size!=subcp["actual_size"]):
+                        if (arrived.is_dir or arrived.name!=expected or (subcp.get("actual_size") and arrived.size!=subcp["actual_size"])
+                                or (subcp.get('sha1') and arrived.sha1 and subcp['sha1'].upper()!=arrived.sha1.upper())):
                             raise JobBlocked("字幕检查点文件被外部修改，未继续处理")
-                        subcp["moved"]=True
+                        subcp.update(moved=True, target_name=expected, target_id=cid)
                         self.state["subtitle_pending"].remove(sub)
                         continue
                 # 使用视频的原暂存父目录；同名不唯一就保留歧义，不跨季盲取。
@@ -799,7 +926,9 @@ class Flow:
                     continue
                 entry=candidates[0]
                 old_stem=os.path.splitext(posixpath.basename(item["share_path"]))[0]
-                suffix=old_name[len(old_stem):] if old_name.startswith(old_stem) else os.path.splitext(old_name)[1]
+                suffix=(item.get('sub_suffixes') or {}).get(sub)
+                if not suffix:
+                    suffix=old_name[len(old_stem):] if old_name.startswith(old_stem + '.') else os.path.splitext(old_name)[1]
                 new_name=os.path.splitext(cp["target_name"])[0]+suffix
                 if any(e.name.casefold()==new_name.casefold() and e.remote_id!=entry.remote_id for e in destination):
                     continue
@@ -846,6 +975,9 @@ class Flow:
         """
         offline=any(i.get("source") in ("ed2k","magnet","http") for _,i,_ in todo)
         total=len([1 for _,_,cp in todo if not cp.get("remote_id")])
+        if total==0:
+            # 整包一次转存后，条目都已预填真实文件编号、文件已在暂存：无需再列暂存、无需等待。
+            return
         deadline=time.monotonic()+max(self.wait_seconds,self.cloud_max_seconds if offline else self.wait_seconds)
         previous = None
         unchanged = 0
@@ -923,6 +1055,8 @@ class Flow:
           清掉的名单写进结果，明说删了什么；
         - 父目录 .p115-import 只有在确认完全为空后才删，别的批次原样保留。
         """
+        if self.plan.get("stage"):
+            return {"status":"retained", "reason":"统一暂存不允许旧清理器操作"}
         parts=[p for p in (self.plan.get("staging_dir_name") or "").split("/") if p]
         root=str(self.plan.get("cloud_root_id") or "")
         if len(parts)!=2 or parts[0]!=".p115-import" or any(p in (".","..") for p in parts) or str(staging)==root:

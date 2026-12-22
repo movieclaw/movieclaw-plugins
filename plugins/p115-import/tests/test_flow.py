@@ -110,7 +110,7 @@ class Ops:
             return {"id":"job_scan","status":"failed" if self.failed else "succeeded",
                     "error":{"message":"模拟扫描失败"} if self.failed else None}
         if name=="library.list":
-            return [{"id":12,"cloud_folders":[{"account_id":1,"remote_dir_id":"root","display_path":"网盘/日韩剧"}]}]
+            return [{"id":12,"cloud_folders":[{"account_id":1,"backend":"115","remote_dir_id":"root","display_path":"网盘/日韩剧"}]}]
         if name=="library.items.delete-file":
             row=next((r for r in self.old if r["file_id"]==args["file_id"]),None)
             if args.get("dry_run"):
@@ -665,9 +665,30 @@ class Offline(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(pan.receives,0)
 
 
+class BulkPan:
+    def __init__(self):
+        self.tree=[api.ShareFile(share_id="dA",name="A",is_dir=True,rel_path="A"),
+                   api.ShareFile(share_id="fA1",name="A.mkv",is_dir=False,size=100,rel_path="A/A.mkv"),
+                   api.ShareFile(share_id="dB",name="B",is_dir=True,rel_path="B"),
+                   api.ShareFile(share_id="fB1",name="B.mkv",is_dir=False,size=100,rel_path="B/B.mkv")]
+        self.store={};self.receives=0;self.ensures=[]
+    async def ensure_dir(self,base,parts):
+        self.ensures.append((base,tuple(parts)))
+        return "staging" if parts and parts[0]==".p115-import" else "tgt"
+    async def share_tree(self,code,pwd,max_files=8000):return list(self.tree)
+    async def share_receive(self,code,pwd,ids,cid):
+        self.receives+=1
+        self.store["staging"]=[api.Entry("dA","A",True,0),api.Entry("dB","B",True,0)]
+        self.store["dA"]=[api.Entry("fA1","A.mkv",False,100)]
+        self.store["dB"]=[api.Entry("fB1","B.mkv",False,100)]
+        return {"state":True,"data":{"recv_file_count":len(ids),"recv_folder_count":0}}
+    async def list_dir(self,cid):return copy.deepcopy(self.store.get(cid,[]))
+
+
 class Requests(unittest.IsolatedAsyncioTestCase):
     def setup(self):
         store=Store();ctx=SimpleNamespace(config=SimpleNamespace(dry_run=False))
+        store.data[rq.stage.BINDING] = {"path":"暂存","ids":["tmp"],"account":3}
         jobs=SimpleNamespace(create=AsyncMock(return_value=JobRef("job1",rq.JOB,"queued",True)))
         ops=SimpleNamespace(call=AsyncMock(return_value={"id":"job1","status":"queued"}))
         return ctx,store,jobs,ops
@@ -734,10 +755,12 @@ class Requests(unittest.IsolatedAsyncioTestCase):
         async def build(ctx,body):
             if body.path_filter:
                 return {"status":"ready","kind":body.kind,"tmdb_id":body.tmdb_id,"title":body.title,
-                        "year":body.year,"receive_ids":[],"items":[],"old_files":[]}
+                        "year":body.year,"cloud_account_id":1,"library_id":12,
+                        "receive_ids":[],"items":[],"old_files":[]}
             return mixed
         jobs.create=AsyncMock(side_effect=[JobRef("child1",rq.JOB,"queued",True),
                                            JobRef("child2",rq.JOB,"queued",True)])
+        ops.call=AsyncMock(return_value={"status":"succeeded"})
         runner=rq.RequestRunner(ctx,store,jobs,ops,plan_body=p.PlanBody,
             build_plan=build,execute=AsyncMock(),push=AsyncMock())
         result=await runner.handle(Context(),{"request_ref":"r"})
@@ -746,6 +769,37 @@ class Requests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(jobs.create.await_count,2)
         saved=await store.get("request-state:r")
         self.assertEqual(len(saved["mixed_children"]),2)
+
+    async def test_bulk_bundle_receives_once_then_organizes_each(self):
+        ctx,store,jobs,ops=self.setup()
+        await store.set("input:r",{"link":"abc-1234","user":"admin"},secret=True)
+        pan=BulkPan()
+        mixed={"status":"mixed","kind":"movie","plans":[
+            {"tmdb_id":1,"kind":"movie","title":"A","year":2020,"paths":["A/A.mkv"],"file_count":1,"total_bytes":100},
+            {"tmdb_id":2,"kind":"movie","title":"B","year":2021,"paths":["B/B.mkv"],"file_count":1,"total_bytes":100}]}
+        async def build(ctx,body):
+            if not body.path_filter:return mixed
+            tid=body.tmdb_id
+            sp="A/A.mkv" if tid==1 else "B/B.mkv";sid="fA1" if tid==1 else "fB1"
+            return {"status":"ready","kind":"movie","tmdb_id":tid,"title":"A" if tid==1 else "B",
+                    "year":2020+(tid-1),"cloud_account_id":1,"library_id":12,"cloud_root_id":"root",
+                    "cloud_root_path":"网盘","entry_dir_name":"x","staging_dir_name":".p115-import/x",
+                    "receive_ids":[],"old_files":[],"skipped":[],
+                    "items":[{"share_id":sid,"share_path":sp,"size":100,"season":0,"episode":0,
+                              "file_name":"A.mkv","action":"replace","subs":[],"existing":[],"source":"share"}]}
+        jobs.create=AsyncMock(side_effect=[JobRef("c1","p115-import:transfer","queued",True),
+                                           JobRef("c2","p115-import:transfer","queued",True)])
+        ops.call=AsyncMock(return_value={"status":"succeeded"})
+        runner=rq.RequestRunner(ctx,store,jobs,ops,plan_body=p.PlanBody,build_plan=build,
+                                execute=AsyncMock(),push=AsyncMock(),pan=pan)
+        result=await runner.handle(Context(),{"request_ref":"r"})
+        self.assertEqual(result["status"],"dispatched")
+        self.assertEqual(pan.receives,1)  # 整包只转存一次
+        self.assertEqual(len(result["requests"]),2)  # 两部都整理
+        flows=[v for k,v in store.data.items() if k.startswith("flow:")]
+        self.assertEqual(len(flows),2)
+        remotes={v["remote_id"] for f in flows for v in f["items"].values()}
+        self.assertEqual(remotes,{"fA1","fB1"})
 
     async def test_parent_dispatch_does_not_block_worker_waiting_for_child(self):
         ctx,store,jobs,ops=self.setup()
@@ -960,8 +1014,17 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
         old=(p._pan,p._core_parser,p._submit_lock)
         try:
             await p.apply.apply(context)
-            self.assertEqual({name for name,_ in captured["jobs"]},{"p115-import:transfer","p115-import:request","p115-import:cleanup-staging","p115-import:repair-names","p115-import:cleanup-old"})
+            scheduled=next(task for name,task in captured["jobs"] if name=="nightly")
+            self.assertEqual(scheduled.default_cron,"0 3 * * *")
+            await scheduled.handler()
+            self.assertEqual({name for name,_ in captured["jobs"] if name!="nightly"},{"p115-import:transfer","p115-import:request","p115-import:cleanup-staging","p115-import:repair-names","p115-import:cleanup-old"})
             endpoint=next(route.endpoint for route in captured["routes"] if route.path=="/apply")
+            with self.assertRaises(HTTPException) as missing:
+                await endpoint(p.ApplyBody(link="https://115.com/s/abc?password=1234",yes=True))
+            self.assertEqual(missing.exception.status_code,409)
+            jobs.create.assert_not_awaited()
+            self.assertTrue(any(route.path=="/staging" for route in captured["routes"]))
+            await store.set(p.stage.BINDING, {"path":"收件箱","ids":["abc"],"account":8}, secret=True)
             result=await endpoint(p.ApplyBody(link="https://115.com/s/abc?password=1234",yes=True))
             self.assertEqual(result["status"],"started")
             ops.call.assert_not_awaited()
@@ -978,9 +1041,12 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
             status_endpoint=next(route.endpoint for route in captured["routes"] if route.path=="/status")
             fake_pan=SimpleNamespace(web_login=AsyncMock(return_value={"app":"harmony"}),
                                      open_login=AsyncMock(return_value={"app_id":"123"}),
+                                     list_dir=AsyncMock(return_value=[api.Entry("abc","收件箱",True)]),
                                      account_name=AsyncMock(return_value="测试账号"))
             with patch.object(p,"get_pan",return_value=fake_pan):
                 status=await status_endpoint()
+            self.assertTrue(status["staging_ready"])
+            self.assertEqual(status["staging_path"],"收件箱")
             self.assertEqual(status["notification_delivery"],"system")
             self.assertTrue(status["web_logged_in"])
             self.assertFalse(any(key.startswith("wecom") for key in status))

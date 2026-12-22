@@ -4,6 +4,7 @@ from fastapi import HTTPException
 from movieclaw_sdk.ops import OpsError
 
 import p115board as board
+import p115stage as stage
 
 CANCELLABLE_TYPES = (board.REQUEST, board.TRANSFER, board.CLEANUP, "p115-import:cleanup-old", "p115-import:repair-names")
 
@@ -25,6 +26,12 @@ async def cancel_request(ops, store, job_id, lock):
                     if child_state.get("job_type") != board.TRANSFER or board.ref_of(child_state) != ref:
                         raise HTTPException(409, detail="关联任务不匹配，未取消任何任务")
                     ids.append(child)
+                async for nested_id, nested_ref, job_type in stage.descendants(store, saved):
+                    nested = await ops.call('jobs.show', {'job_id': nested_id})
+                    if nested.get('job_type') != job_type or board.ref_of(nested) != nested_ref:
+                        raise HTTPException(409, detail='暂存子任务不匹配，未取消任何任务')
+                    if nested.get('status') in (*board.ACTIVE, 'blocked'):
+                        ids.append(nested_id)
             outcomes = []
             for target in ids:
                 response = await ops.call("jobs.cancel", {"job_id": target})

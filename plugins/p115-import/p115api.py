@@ -3,13 +3,14 @@
 为什么两条都要：
 - OpenAPI 覆盖列目录、建目录、改名、移动、删除、用户信息，稳定、官方；
 - **转存（分享 → 自己的网盘）115 开放平台没有**，只能走网页接口，而网页接口要扫码拿 Cookie。
-所以：转存、分享快照与批量异名改名走网页接口；其它文件操作有 OpenAPI 授权时优先走 OpenAPI，没有则走网页接口。
+分享接收与原分享清单需要网页接口；其它文件操作优先 OpenAPI，未授权才用已有网页通道。
 
 所有请求走用户在「设置 → 网络」里配的代理（``movieclaw_sdk.net``）。
 日志与报错里不出现 Cookie、access_token。
 """
 
 import asyncio
+import p115speed as speed
 import base64
 import hashlib
 import html
@@ -31,6 +32,9 @@ WEB_UA = (
     "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 )
 COOKIE_KEYS = ("UID", "CID", "SEID", "KID")
+#: 单次网页批量改名的保守上限（不是 115 服务端硬上限，过小会让大剧多跑很多来回）
+RENAME_MAX = 500
+OFFLINE_LIMIT = 115
 
 #: 扫码用的登录端（115 同一端同一时间只能在线一个）
 LOGIN_APPS = {
@@ -159,6 +163,8 @@ def _check(data, *, action="操作"):
         raise RiskControl("115 要求安全验证，请在官方客户端完成验证后手动继续；文件与检查点保留",code=code)
     if any(word in message for word in ("太频繁","过于频繁","操作频繁","频率限制","请求限流")):
         raise RateLimited(code=code)
+    if code==911:
+        raise RiskControl("115 要求安全验证，请先在官方客户端处理",code=code)
     if code in AUTH_CODES:
         raise AuthExpired(f"115 登录已失效（{message or code}），请重新扫码")
     if code in SHARE_GONE_CODES:
@@ -301,7 +307,7 @@ class ShareFile:
 class Pan:
     """115 的登录态与文件操作。登录态加密存在插件数据里。"""
 
-    def __init__(self, store, app_id_provider=None):
+    def __init__(self, store, app_id_provider=None, speed_provider=None):
         self._store = store
         self._app_id = app_id_provider or (lambda: "")
         self._web = None
@@ -311,8 +317,11 @@ class Pan:
         self._dirs = {}
         self._client = None
         self.request_count = 0
-        self._rate_lock=asyncio.Lock()
-        self._next_request=0.0
+        self.pacer = speed.Pacer(speed_provider)
+        self.batch_index = speed.BatchIndex()
+        self._write_lock = asyncio.Lock()
+        # 分享目录清单的短时缓存：一次导入里多个子任务会重复索取同一份目录，列一次复用即可。
+        self._share_tree_cache = {}
 
     async def close(self):
         if self._client is not None:
@@ -336,10 +345,16 @@ class Pan:
                  "app": app, "at": int(time.time())}
         await self._store.set("web_login", value, secret=True)
         self._web = value
-        self._dirs.clear()
+        self.reset_session_caches()
         return value
 
-    async def save_open_login(self, data, app_id):
+    def reset_session_caches(self):
+        self.batch_index.clear()
+        self._dirs.clear()
+        self._share_tree_cache.clear()
+        self.pacer.risk = False
+
+    async def save_open_login(self, data, app_id, *, refreshed=False):
         value = {
             "access_token": data.get("access_token") or "",
             "refresh_token": data.get("refresh_token") or "",
@@ -349,10 +364,14 @@ class Pan:
         }
         await self._store.set("open_login", value, secret=True)
         self._open = value
+        if not refreshed:
+            self.reset_session_caches()
         return value
 
     async def forget(self, what):
         self._dirs.clear()
+        self.batch_index.clear()
+        self._share_tree_cache.clear()
         await self._store.delete(f"{what}_login")
         if what == "web":
             self._web = None
@@ -384,7 +403,7 @@ class Pan:
             body = data.get("data") or {}
             if not body.get("access_token"):
                 raise AuthExpired("OpenAPI 授权已失效，请重新授权（mclaw plugins p115-import auth open start）")
-            saved = await self.save_open_login(body, login.get("app_id") or self._app_id())
+            saved = await self.save_open_login(body, login.get("app_id") or self._app_id(), refreshed=True)
             return saved["access_token"]
 
     # ------------------------------------------------------------------ 底层请求
@@ -404,38 +423,55 @@ class Pan:
                     limits=httpx.Limits(max_connections=4, max_keepalive_connections=4),
                     follow_redirects=False,
                 )
-            # 独立的转存接口没有本体网盘网关；按同账号共享1次/秒限速，
-            # 不用无上限并发“优化”去触发115风控。连接池仍复用TLS。
-            async with self._rate_lock:
-                delay=self._next_request-time.monotonic()
-                if delay>0:
-                    await asyncio.sleep(delay)
-                self._next_request=time.monotonic()+1.0
-            self.request_count += 1
-            # 连接池按业务操作复用，不在每次列目录/改名单独建立 TLS。
-            return await self._client.request(method, url, params=params, data=data, headers=final,
-                                               timeout=httpx.Timeout(timeout, connect=10.0))
+            async def send():
+                await self.pacer.acquire(method,url)
+                self.request_count += 1
+                return await self._client.request(method,url,params=params,data=data,headers=final,
+                                                  timeout=httpx.Timeout(timeout,connect=10.0))
+            if method.upper()=='GET':
+                return await send()
+            async with self._write_lock:
+                return await send()
         except httpx.TimeoutException as exc:
             raise ApiError("连接 115 超时，请稍后重试") from exc
         except httpx.HTTPError as exc:
             raise ApiError(f"连不上 115：{exc.__class__.__name__}") from exc
 
+    def _check_status(self,response):
+        try:
+            check_http(response)
+        except RateLimited as exc:
+            self.pacer.limited(exc.retry_after)
+            raise
+
+    def _checked(self,data,action):
+        try:
+            result = _check(data,action=action)
+        except RateLimited as exc:
+            self.pacer.limited(exc.retry_after)
+            raise
+        except RiskControl:
+            self.pacer.risk = True
+            raise
+        self.pacer.success()
+        return result
+
     async def _post_json(self, url, form, *, action, long_poll=False):
         response = await self._request(
             "POST", url, data=form, timeout=35 if not long_poll else 12
         )
-        check_http(response)
+        self._check_status(response)
         try:
             data = response.json()
         except ValueError as exc:
             raise ApiError(f"115 返回了认不出的内容（{action}）") from exc
-        return _check(data, action=action)
+        return self._checked(data, action)
 
     async def open_json(self, method, path, *, params=None, form=None, action="OpenAPI 操作",
                         retry=True):
         token = await self.open_token()
         if not token:
-            raise ApiError("还没有完成 OpenAPI 授权")
+            raise AuthExpired("还没有完成 OpenAPI 授权")
         headers = {"authorization": "Bearer " + token}
         url = "https://proapi.115.com" + path
         response = await self._request(method, url, params=params, data=form, headers=headers)
@@ -445,30 +481,30 @@ class Pan:
                 return await self.open_json(method, path, params=params, form=form,
                                             action=action, retry=False)
             raise AuthExpired("OpenAPI 授权已失效，请重新授权")
-        check_http(response)
+        self._check_status(response)
         try:
             data = response.json()
         except ValueError as exc:
             raise ApiError(f"115 返回了认不出的内容（{action}）") from exc
         if isinstance(data, dict):
             code = _errno(data)
-            if code in AUTH_CODES and retry and not any(word in _message(data) for word in ("验证码","安全验证","风控","太频繁","过于频繁","操作频繁","captcha")):
+            if code in AUTH_CODES and code!=911 and retry and not any(word in _message(data) for word in ("验证码","安全验证","风控","太频繁","过于频繁","操作频繁","captcha")):
                 await self.open_token(refresh=True)
                 return await self.open_json(method, path, params=params, form=form,
                                             action=action, retry=False)
-        return _check(data, action=action)
+        return self._checked(data, action)
 
     async def web_json(self, method, url, *, params=None, form=None, action="115 操作",
                        extra_headers=None):
         cookies = await self.require_web()
         response = await self._request(method, url, params=params, data=form, cookies=cookies,
                                        headers=extra_headers)
-        check_http(response)
+        self._check_status(response)
         try:
             data = response.json()
         except ValueError as exc:
             raise ApiError(f"115 返回了认不出的内容（{action}）") from exc
-        return _check(data, action=action)
+        return self._checked(data, action)
 
     # ------------------------------------------------------------------ 扫码
 
@@ -566,7 +602,7 @@ class Pan:
             return await self._open_list(cid)
         return await self._web_list(cid)
 
-    async def _open_list(self, cid):
+    async def _open_list(self, cid, *, paths=None):
         out = []
         offset = 0
         while True:
@@ -576,10 +612,16 @@ class Pan:
                         "aid": 1, "show_dir": 1, "cur": 1, "o": "file_name", "asc": 1},
                 action="列目录",
             )
+            if paths is not None:
+                paths.append(data.get('path'))
             items = data.get("data") or []
-            if not isinstance(items, list):
-                items = []
+            if not isinstance(data.get('data'),list):
+                raise ApiError('115 返回的目录清单格式异常，未按空目录处理')
+            if not items and offset < int(data.get('count') or 0):
+                raise ApiError('115 目录分页不完整，稍后再核对')
             for item in items:
+                if not isinstance(item,dict):
+                    raise ApiError('115 目录条目异常')
                 is_dir = str(item.get("fc", "")) == "0"
                 out.append(Entry(
                     remote_id=str(item.get("fid") or item.get("cid") or ""),
@@ -590,8 +632,10 @@ class Pan:
                     pickcode=str(item.get("pc") or ""),
                     parent_id=str(item.get("pid") or ""),
                 ))
+            if len({e.remote_id for e in out})!=len(out) or any(not e.remote_id for e in out[-len(items):]):
+                raise ApiError('115 目录分页包含重复项或缺少编号，稍后重试')
             offset += len(items)
-            if len(items) < 1000:
+            if (data.get('count') is not None and offset>=int(data['count'])) or (data.get('count') is None and len(items)<1000):
                 break
         return out
 
@@ -602,21 +646,25 @@ class Pan:
             data = await self.web_json(
                 "GET", "https://webapi.115.com/files",
                 params={"cid": str(cid or "0"), "limit": 1000, "offset": offset,
-                        "show_dir": 1, "aid": 1, "cur": 1, "nf": 1,
+                        "show_dir": 1, "aid": 1, "cur": 1, "nf": 0,
                         "o": "file_name", "asc": 1},
                 action="列目录",
             )
             items = data.get("data") or []
-            if not isinstance(items, list):
-                items = []
+            if not isinstance(data.get('data'),list):
+                raise ApiError('115 返回的目录清单格式异常，未按空目录处理')
+            if not items and offset < int(data.get('count') or 0):
+                raise ApiError('115 目录分页不完整，稍后再核对')
             for item in items:
+                if not isinstance(item,dict):
+                    raise ApiError('115 目录条目异常')
                 is_dir = "fid" not in item or str(item.get("fc", "")) == "0"
                 if is_dir and "cid" in item and "fid" not in item:
                     remote_id = str(item.get("cid"))
                 else:
                     remote_id = str(item.get("fid") or item.get("cid") or "")
                 if not remote_id or remote_id == "0":
-                    continue
+                    raise ApiError('115 网页目录缺少条目编号，未按空目录处理')
                 out.append(Entry(
                     remote_id=remote_id,
                     name=_decoded(item.get("n") or item.get("file_name")),
@@ -626,8 +674,10 @@ class Pan:
                     pickcode=str(item.get("pc") or ""),
                     parent_id=str(item.get("pid") or ""),
                 ))
+            if len({e.remote_id for e in out})!=len(out) or any(not e.remote_id for e in out[-len(items):]):
+                raise ApiError('115 目录分页包含重复项或缺少编号，稍后重试')
             offset += len(items)
-            if len(items) < 1000:
+            if (data.get('count') is not None and offset>=int(data['count'])) or (data.get('count') is None and len(items)<1000):
                 break
         return out
 
@@ -651,7 +701,13 @@ class Pan:
             raise ApiError("115 新建目录后没有给出目录 id")
         return str(new_id)
 
+    def invalidate(self, ids):
+        affected=set(map(str,ids))
+        self.batch_index.discard_ids(affected)
+        self._dirs={k:v for k,v in self._dirs.items() if k[0] not in affected and v[0] not in affected}
+
     async def rename(self, fid, name):
+        self.invalidate([fid])
         if await self._use_open():
             await self.open_json(
                 "POST", "/open/ufile/update",
@@ -664,31 +720,41 @@ class Pan:
         )
 
     async def rename_many(self, pairs):
-        """已确认的网页异名批量接口。每次最多50项是插件保守分块，不是服务端上限。
+        """批量异名改名：优先走 OpenAPI（官方通道、限流更宽），无 OpenAPI 授权才退回网页批量接口。
 
-        不猜OpenAPI数组参数；不在结果不明时改走另一接口盲重发。
+        网页 batch_rename 虽然一次能带很多文件，但在批量转存/归位高并发时极易被网页接口限流；
+        OpenAPI 的 /open/ufile/update 是官方通道、限制宽松，因此授权后逐个改名更可靠。
         调用方负责分块、预检与按编号回读真实名字。
         """
         pairs=list(pairs)
         if not pairs:
             return
-        if len(pairs)>50:
-            raise ValueError("批量改名需先按50项分块")
-        form={}
+        if len(pairs)>RENAME_MAX:
+            raise ValueError(f"批量改名单次最多 {RENAME_MAX} 项，需先分块")
+        cleaned=[]
+        seen=set()
         for fid,name in pairs:
             fid=str(fid)
             if not fid or not str(name).strip() or name in (".","..") or "/" in name or "\\" in name:
                 raise ValueError("批量改名的编号或单段文件名不合法")
-            key=f"files_new_name[{fid}]"
-            if key in form:
+            if fid in seen:
                 raise ValueError("批量改名含重复文件编号")
-            form[key]=name
+            seen.add(fid)
+            cleaned.append((fid,name))
+        self.invalidate(seen)
+        if await self._use_open():
+            for fid,name in cleaned:
+                await self.open_json("POST","/open/ufile/update",
+                    form={"file_id":fid,"file_name":name}, action="改名")
+            return
+        form={f"files_new_name[{fid}]":name for fid,name in cleaned}
         await self.web_json("POST","https://webapi.115.com/files/batch_rename",form=form,action="批量改名")
 
     async def move(self, fids, to_cid):
         fids = [str(f) for f in fids if str(f)]
         if not fids:
             return
+        self.invalidate(fids)
         if await self._use_open():
             await self.open_json(
                 "POST", "/open/ufile/move",
@@ -706,9 +772,7 @@ class Pan:
         fids = [str(f) for f in fids if str(f)]
         if not fids:
             return
-        removed=set(fids)
-        self._dirs={key:value for key,value in self._dirs.items()
-                    if key[0] not in removed and value[0] not in removed}
+        self.invalidate(fids)
         if await self._use_open():
             await self.open_json(
                 "POST", "/open/ufile/delete",
@@ -758,13 +822,9 @@ class Pan:
     async def account_name(self):
         login = await self.open_login()
         if login:
-            try:
-                data = await self.open_json("GET", "/open/user/info", action="查询账号")
-                body = data.get("data") or {}
-                return str(body.get("user_name") or body.get("nickname") or "")
-            except ApiError:
-                pass
-        cookies = await self.require_web()
+            data = await self.open_json("GET", "/open/user/info", action="查询账号")
+            body = data.get("data") or {}
+            return str(body.get("user_name") or body.get("nickname") or "")
         data = await self.web_json(
             "GET", "https://my.115.com/?ct=ajax&ac=nav", action="查询账号"
         )
@@ -778,6 +838,8 @@ class Pan:
         listing = [u for u in urls if u]
         if not listing:
             raise ValueError("没有要提交的链接")
+        if len(listing)>OFFLINE_LIMIT or any('\n' in url or '\r' in url for url in listing):
+            raise ApiError('云下载每次最多提交115条单行链接，未发送超限请求')
         data = await self.open_json(
             "POST", "/open/offline/add_task_urls",
             form={"urls": "\n".join(listing), "wp_path_id": str(wp_path_id or "0")},
@@ -816,8 +878,17 @@ class Pan:
             extra_headers={"referer": f"https://115cdn.com/s/{share_code}?password={receive_code or ''}&"},
         )
 
-    async def share_tree(self, share_code, receive_code, *, max_files=5000):
-        """把分享里的所有文件摊平（递归子目录），目录本身也带出来。"""
+    async def share_tree(self, share_code, receive_code, *, max_files=5000, fresh=False):
+        """把分享里的所有文件摊平（递归子目录），目录本身也带出来。
+
+        同一分享在一次导入过程中会被多个子任务反复索取（每个作品一个子任务），
+        这里按 (分享码, 提取码, max_files) 做短时缓存，避免把整个分享目录重复列 N 遍——
+        分享内容在一次导入期间是静态的，重复列举纯属浪费且徒增风控风险。
+        """
+        key = (share_code, receive_code, int(max_files))
+        cached = self._share_tree_cache.get(key)
+        if not fresh and cached and cached[0] > time.monotonic():
+            return list(cached[1])
         out = []
         seen_dir = set()
         visited_ids = set()
@@ -834,6 +905,8 @@ class Pan:
                 body = data.get("data") or {}
                 items = body.get("list") or []
                 total = int(body.get("count") or 0)
+                if fresh and not items and offset < total:
+                    raise ApiError("分享分页尚未返回完整清单，请稍后重试")
                 for item in items:
                     name = _decoded(item.get("n") or item.get("fn"))
                     is_dir = str(item.get("fc", "1")) == "0" or "fid" not in item
@@ -850,7 +923,7 @@ class Pan:
                     out.append(ShareFile(
                         share_id=str(item.get("fid") or ""),
                         name=name, is_dir=False,
-                        size=int(item.get("s") or item.get("size") or 0),
+                        size=int(item.get("s") or item.get("size") or item.get("fs") or 0),
                         sha1=str(item.get("sha") or item.get("sha1") or "").upper(),
                         rel_path=rel,
                     ))
@@ -863,6 +936,10 @@ class Pan:
                     raise ApiError("分享文件清单达到安全上限，未使用截断清单执行，请按作品拆分链接")
 
         await walk("0", "")
+        now = time.monotonic()
+        for stale_key in [k for k, (exp, _) in self._share_tree_cache.items() if exp <= now]:
+            self._share_tree_cache.pop(stale_key, None)
+        self._share_tree_cache[key] = (now + 900, out)
         return out
 
     async def share_meta(self, share_code, receive_code):
