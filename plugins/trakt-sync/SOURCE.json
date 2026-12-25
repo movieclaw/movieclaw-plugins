@@ -1,7 +1,7 @@
 {
-  "version": "0.5.3",
-  "tag": "v0.5.3",
-  "source_sha": "00941bd8822e3249560cc6d8f03b7782e0b76951",
+  "version": "0.6.1",
+  "tag": "v0.6.1",
+  "source_sha": "9f256759fc8f0ca6a9bfdbf80e5905a840931236",
   "host_tag": "v0.44.0",
   "host_sha": "2a6e6d2a58129a305e53f78639e7dafd82a1ec82"
 }

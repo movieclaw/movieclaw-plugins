@@ -6,7 +6,7 @@ Sync movie and episode playback reported by MovieClaw to each connected member's
 
 > The default public Trakt application is maintained by MovieClaw. No Client ID registration or Client Secret is required: sign in to your own Trakt account and approve the device authorization.
 
-> `0.5.3` requires official MovieClaw Server **v0.44.0 or a compatible later release**, including the playback event 1.1 contracts from [upstream #1063](https://github.com/movieclaw/MovieClaw/pull/1063). Marketplace availability follows upstream review and publication.
+> `0.6.1` requires official MovieClaw Server **v0.44.0 or a compatible later release**, including the playback event 1.1 contracts from [upstream #1063](https://github.com/movieclaw/MovieClaw/pull/1063). Marketplace availability follows upstream review and publication.
 
 ## Install and update
 
@@ -31,7 +31,7 @@ Free Trakt accounts currently allow two Community Apps, excluding official Trakt
 
 Catalog/import operations shipped in #973. Sharing source receipts between real-time delivery and history export uses the common watch-log IDs from #1063. Paired tests pin official v0.44.0; installing the plugin needs no server source patch or additional port. See the [workflow](docs/sync-workflow.zh-CN.md) and [minute precision contract](docs/trakt-time-contract.zh-CN.md). Lost remote seconds cannot be reconstructed.
 
-Offline support is limited to events the host actually emits. Missing rewatches or historical completion events cannot be reconstructed. This version does not promise a usable `viewing_id` or complete per-offline-viewing history. The app must run again and reconnect; a full iPhone airplane-mode/playback/reconnection test remains pending.
+Offline support is limited to events the host actually emits. Missing rewatches or historical completion events cannot be reconstructed. MovieClaw emits no event for an offline rewatch uploaded more than two minutes later; add it with an incremental MovieClaw → Trakt sync on the History page. This version does not promise a usable `viewing_id` or complete per-offline-viewing history. The app must run again and reconnect; a full iPhone airplane-mode/playback/reconnection test remains pending.
 
 Network failures retry with backoff and Retry-After. Each member's pending queue is bounded to 64 items/60 KB. Full queues first discard expired realtime jobs and heartbeats; if still full, older jobs are dropped with an explicit unsynced-count warning instead of blocking other members. Authorization failure stops new tasks, clears old pending tasks, and asks for disconnect/reconnect; those watches are not backfilled. Invalid item requests (400) and matching failures (404/422) are kept in a bounded retry list without blocking the account. Loss warnings can be acknowledged without clearing cumulative totals or resending discarded watches; they do not permanently degrade plugin health.
 
