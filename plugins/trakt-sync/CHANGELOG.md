@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.1
+
+- Record finished rewatches again. MovieClaw sends a completion only when a title turns from unwatched to watched, so 0.6.0 never added a rewatch to Trakt, including the first MovieClaw viewing of a title that automatic import had already marked watched. The plugin now confirms a rewatch in MovieClaw's own viewing catalog, under the member's completion rule, and adds it once. Unfinished rewatches still add nothing.
+- Check the catalog later when it is unavailable or a rewatch ends without a stop event.
+- Document every sync rule, its deduplication key and its tests in `docs/sync-rules.zh-CN.md`.
+
 ## 0.6.0
 
 - Mark a movie or episode watched on Trakt only when MovieClaw completes it under the member's own rule, such as a percentage or the end credits. Playback that stops short of that, including a stop above Trakt's 80% scrobble threshold, a late redelivered stop or a start inferred from progress, now saves progress only and never adds history.
