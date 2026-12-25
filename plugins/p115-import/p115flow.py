@@ -629,6 +629,15 @@ class Flow:
                 delete_failed.append({"name":old.get("name"),"error":"同季集更大新版本尚未核验，旧文件保留"})
                 continue
             pending_delete.append({**old,"reason":"新版本已核验，等待单独确认删除旧文件"})
+        # 用户开启自动清理时，按与手动预览相同的安全条件直接删除已核验的旧版本。
+        auto_cleanup_summary=None
+        if pending_delete:
+            config=getattr(self.ctx,"config",None)
+            if getattr(config,"auto_cleanup_old",False) and not getattr(config,"dry_run",False):
+                import p115cleanup as old_cleanup
+                await self.step("cleanup",f"按设置自动清理 {len(pending_delete)} 个已核验旧版本")
+                pending_delete,auto_cleanup_summary=await old_cleanup.auto_cleanup(
+                    self.ops,self.store,self.plan,self.state,self.context,self.existing,pending_delete)
         renamed=await self.restore_names()
         # 视频与字幕都归位后，本批暂存连同种子自带的小广告一起清掉；
         # 只要暂存里还有视频或字幕没归位，整个目录原样保留。
@@ -638,7 +647,7 @@ class Flow:
         result={"status":"done","title":plan["title"],"request_ref":plan.get("request_ref"),"library_id":plan["library_id"],
             "library_name":plan.get("library_name"),"media_item_id":self.state.get("media_item_id"),
             "moved":list(self.state["moved"].values()),"deleted":self.state["deleted"],
-            "delete_failed":delete_failed,"pending_delete":pending_delete,"subtitle_pending":self.state["subtitle_pending"],
+            "delete_failed":delete_failed,"pending_delete":pending_delete,"auto_cleanup":auto_cleanup_summary,"subtitle_pending":self.state["subtitle_pending"],
             "skipped":plan.get("skipped") or [],"not_ready":[],"failed_downloads":[],
             "scan_job_id":self.state.get("scan_job_id"),"inventory_verified":True,
             "staging_cleanup":cleanup,"scan_scope":self.state.get("scan_scope",[]),
@@ -648,6 +657,8 @@ class Flow:
             "renamed":renamed,"name_restore_pending":self.state.get("name_restore_pending",[]),
             "message":f"《{plan['title']}》已由 MovieClaw 核验入库 {len(self.state['moved'])} 个文件"
                       +(f"；{len(self.state['subtitle_pending'])} 个字幕暂未归位，已保留" if self.state['subtitle_pending'] else "")
+                      +(f"；已自动清理 {len((auto_cleanup_summary or {}).get('deleted') or [])} 个旧文件"
+                        if (auto_cleanup_summary or {}).get('deleted') else "")
                       +(f"；{len(pending_delete)} 个旧文件保留，待单独确认清理" if pending_delete else "")
                       +(f"；{len(delete_failed)} 个旧文件未通过替换核验，保留" if delete_failed else "")
                       +("；部分规范名被占用，已保留临时名" if self.state.get("name_restore_pending") else "")

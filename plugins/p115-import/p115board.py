@@ -180,6 +180,10 @@ def member_plan_view(plan):
             {key: row.get(key) for key in ("size", "reason")}
             for row in value.get("skipped") or []
         ],
+        "plans": [
+            {key: row.get(key) for key in ("title", "year", "kind", "file_count", "total_bytes")}
+            for row in value.get("plans") or []
+        ],
     }
 
 
