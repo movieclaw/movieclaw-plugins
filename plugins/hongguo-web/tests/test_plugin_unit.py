@@ -224,7 +224,14 @@ def test_movieclaw_sdk_runner_describe_and_validate() -> None:
     payload = json.loads(desc.stdout.strip().splitlines()[-1])
     assert payload["type"] == "describe"
     assert payload["title"] == "红果短剧"
-    assert set(payload["inject"]) == {"plugin-routes", "plugin-data", "plugin-files", "plugin-health"}
+    assert set(payload["inject"]) == {
+        "plugin-routes",
+        "plugin-data",
+        "plugin-files",
+        "plugin-health",
+        "host-ops",
+    }
+    assert payload.get("permissions") == ["library.list"]
     assert payload["config"] is not None
     cfg = payload["config"]
     props = cfg.get("properties") or (cfg.get("schema") or {}).get("properties") or {}

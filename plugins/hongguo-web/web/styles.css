@@ -1262,7 +1262,7 @@ html[data-theme="light"] .modal-card {
 .dl-card {
   position: fixed;
   z-index: 96;
-  width: min(320px, calc(100vw - 16px));
+  width: min(360px, calc(100vw - 16px));
   padding: 12px;
   border: 1px solid var(--line-strong);
   border-radius: 16px;
@@ -1271,7 +1271,41 @@ html[data-theme="light"] .modal-card {
   box-shadow: var(--shadow);
 }
 .dl-card[hidden] { display: none; }
-#dlHint { margin: 0 0 2px; font-size: var(--text-sub); line-height: 1.6; }
+#dlHint { margin: 0 0 6px; font-size: var(--text-sub); line-height: 1.6; }
+.dl-dir-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 8px 0 4px;
+}
+.dl-dir-box-prog { margin: 0 0 10px; }
+.dl-dir-label {
+  font-size: var(--text-sub);
+  color: var(--fg-dim);
+  font-weight: 500;
+}
+.dl-dir-select {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-inset);
+  color: var(--fg);
+  font-family: inherit;
+  font-size: var(--text-ui);
+  line-height: 1.4;
+  cursor: pointer;
+}
+.dl-dir-select:focus { outline: none; border-color: var(--line-strong); }
+.dl-dir-select:disabled { opacity: 0.6; cursor: wait; }
+.dl-dir-err {
+  margin: 2px 0 0;
+  font-size: var(--text-sub);
+  line-height: 1.5;
+  color: #ff6b6b;
+}
+.dl-dir-err[hidden] { display: none; }
 .dl-range { align-items: center; gap: 10px; margin: 10px 0 2px; }
 .dl-range label {
   display: flex;

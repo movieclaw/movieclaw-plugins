@@ -37,8 +37,12 @@ class Settings(BaseModel):
     )
     download_dir: str = Field(
         default="",
-        title="自定义下载目录（可选）",
-        description="留空时保存到插件私有目录 downloads/ 下；若填写绝对路径需确保插件进程对其有写权限。",
+        title="自定义下载目录（推荐在插件页面下拉选择）",
+        description=(
+            "留空时保存到插件私有目录 downloads/ 下；推荐直接在「红果短剧」页面下载卡片里通过下拉列表选择"
+            "可用的媒体库目录（保存即生效、无需手填）。若在此手填绝对路径，隔离模式下需该目录已登记为"
+            " MovieClaw 媒体库根目录或导入目录（并批准 library/staging 读写权限）；不可用时会明确报错，不会静默落回插件目录。"
+        ),
     )
     generate_media_metadata: bool = Field(
         default=True,

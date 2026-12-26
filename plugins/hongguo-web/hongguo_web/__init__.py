@@ -21,6 +21,7 @@ from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
 from movieclaw_api.plugins.keys import (
+    HOST_OPS,
     PLUGIN_DATA,
     PLUGIN_FILES,
     PLUGIN_HEALTH,
@@ -78,6 +79,10 @@ class DownloadStartBody(BaseModel):
 class DownloadRetryBody(BaseModel):
     id: str
     indexes: list[int] | None = None
+
+
+class DownloadDirBody(BaseModel):
+    path: str = ""
 
 
 class TranscodeStartBody(BaseModel):
@@ -566,6 +571,25 @@ def build_routers(
             json_body=body.model_dump(),
         )
 
+    @member.get(
+        "/download/dirs",
+        operation_id=f"plugins.{PLUGIN_ID}.download-dirs",
+        summary="列出可用的红果短剧下载目录候选与当前选中目录",
+    )
+    async def download_dirs() -> dict[str, Any]:
+        return await engine.list_download_dir_options()
+
+    @member.put(
+        "/download/dir",
+        operation_id=f"plugins.{PLUGIN_ID}.download-dir-set",
+        summary="切换并保存红果短剧下载目录（立即生效）",
+    )
+    async def download_dir_set(body: DownloadDirBody) -> dict[str, Any]:
+        try:
+            return await engine.set_download_dir(body.path)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @member.post(
         "/download/task",
         operation_id=f"plugins.{PLUGIN_ID}.download-start",
@@ -576,6 +600,10 @@ def build_routers(
             await engine.ensure_ready()
         except EngineUnavailableError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+        _, dl_err = await engine.ensure_output_download_ready()
+        if dl_err is not None:
+            raise HTTPException(status_code=400, detail=dl_err)
 
         meta = None
         if settings.generate_media_metadata:
@@ -714,8 +742,8 @@ def build_routers(
 @plugin(
     PLUGIN_ID,
     title="红果短剧",
-    inject=(PLUGIN_ROUTES, PLUGIN_DATA, PLUGIN_FILES, PLUGIN_HEALTH),
-    permissions=(),
+    inject=(PLUGIN_ROUTES, PLUGIN_DATA, PLUGIN_FILES, PLUGIN_HEALTH, HOST_OPS),
+    permissions=("library.list",),
     config=Settings,
 )
 async def apply(ctx: Context) -> None:
@@ -728,6 +756,9 @@ async def apply(ctx: Context) -> None:
     files = ctx.use(PLUGIN_FILES).scoped(ctx)
     health = ctx.use(PLUGIN_HEALTH).reporter(ctx)
     routes = ctx.use(PLUGIN_ROUTES)
+    host_ops = None
+    with contextlib.suppress(Exception):
+        host_ops = await ctx.use(HOST_OPS).client(ctx)
 
     engine = EngineManager(
         settings,
@@ -735,6 +766,7 @@ async def apply(ctx: Context) -> None:
         files=files,
         health=health,
         logger=ctx.logger,
+        host_ops=host_ops,
     )
 
     member_router, admin_router = build_routers(engine, settings)

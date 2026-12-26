@@ -1970,6 +1970,75 @@
     placeAnchored(dlModal, $('pDlBtn'), { prefer: 'up', bottomSheet: true });
   }
 
+  let dlDirState = null;
+
+  /** 把 /download/dirs 返回同步渲染到「下载剧集」与「下载进度」两处下拉框。 */
+  function renderDownloadDirs(data) {
+    if (!data || !Array.isArray(data.options)) return;
+    dlDirState = data;
+    const selects = [$('dlDirSelect'), $('dlProgDirSelect')];
+    const errs = [$('dlDirErr'), $('dlProgDirErr')];
+    const cur = typeof data.current === 'string' ? data.current : '';
+    for (const sel of selects) {
+      if (!sel) continue;
+      sel.textContent = '';
+      for (const opt of data.options) {
+        const el = document.createElement('option');
+        el.value = opt.path;
+        const suffix = opt.resolved_path ? ' · ' + opt.resolved_path : '';
+        el.textContent = opt.label + suffix;
+        if (opt.writable === false) el.disabled = false;
+        if (opt.path === cur) el.selected = true;
+        sel.appendChild(el);
+      }
+      sel.value = cur;
+    }
+    for (const errEl of errs) {
+      if (!errEl) continue;
+      if (data.error) {
+        errEl.textContent = data.error;
+        errEl.hidden = false;
+      } else {
+        errEl.textContent = '';
+        errEl.hidden = true;
+      }
+    }
+  }
+
+  /** 拉取当前可用的下载目录候选列表（插件默认目录 + 宿主授权的媒体库根目录）。 */
+  async function loadDownloadDirs() {
+    try {
+      const data = await api('/download/dirs');
+      renderDownloadDirs(data);
+    } catch (e) {
+      // 独立版无此接口时保持静默降级
+    }
+  }
+
+  /** 切换并保存下载目录（立即生效，无需重启插件）。 */
+  async function onDownloadDirChange(sel) {
+    if (!sel) return;
+    const prev = dlDirState ? (dlDirState.current || '') : '';
+    const nextPath = sel.value;
+    const selects = [$('dlDirSelect'), $('dlProgDirSelect')];
+    for (const s of selects) { if (s) s.disabled = true; }
+    try {
+      const data = await api('/download/dir', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: nextPath }),
+      });
+      renderDownloadDirs(data);
+      const shown = data.effective_path || nextPath || '插件私有目录';
+      toast('下载目录已切换：' + shown, 3000);
+    } catch (e) {
+      for (const s of selects) { if (s) s.value = prev; }
+      toast('切换下载目录失败：' + e.message, 4500);
+    } finally {
+      for (const s of selects) { if (s) s.disabled = false; }
+    }
+  }
+
   /** 打开范围选择卡片；本剧已有任务在跑时，仅提示去顶栏查看进度。 */
   function openDlModal() {
     const eps = ctx.episodes;
@@ -1988,13 +2057,13 @@
     $('dlEnd').min = first;
     $('dlEnd').max = last;
     $('dlHint').textContent = ctx.title + ' 共 ' + eps.length
-      + ' 集（集号 ' + first + '–' + last + '）。视频将保存到服务端 download 目录下'
-      + ctx.title + ' 文件夹，文件名为「第N集.mp4」；每集最多重试 3 次。';
+      + ' 集（集号 ' + first + '–' + last + '）。将按 MovieClaw 电视剧目录结构落盘并自动生成海报与 NFO；每集最多重试 3 次。';
     $('dlGo').disabled = false;
     $('dlGo').textContent = '开始下载';
     closeAllAttachedCards(dlModal); // 互斥：开本卡前关掉选集/其他季卡片
     dlModal.hidden = false;
     placeDlCard();
+    loadDownloadDirs();
   }
 
   /** 关闭范围选择卡片（不影响任何后台任务）。 */
@@ -2041,6 +2110,7 @@
     renderDlProg();
     dlProgModal.hidden = false;
     pollDlTasks();
+    loadDownloadDirs();
   }
 
   function closeDlProg() {
@@ -2217,6 +2287,12 @@
   $('dlClose').addEventListener('click', closeDlModal);
   $('dlCancel').addEventListener('click', closeDlModal);
   $('dlGo').addEventListener('click', startDownload);
+  if ($('dlDirSelect')) {
+    $('dlDirSelect').addEventListener('change', (e) => onDownloadDirChange(e.target));
+  }
+  if ($('dlProgDirSelect')) {
+    $('dlProgDirSelect').addEventListener('change', (e) => onDownloadDirChange(e.target));
+  }
   // 贴附卡片（无遮罩）：点卡片外部关闭、Esc 关闭、窗口变化重新定位
   document.addEventListener('click', (e) => {
     if (!dlModal.hidden

@@ -27,8 +27,8 @@
 
 - **运行时**：MovieClaw 独立进程 Python 插件（`runtime = "process"`），进程内托管内置零第三方依赖的 `hongguo-web` Node.js 引擎（仅监听 `127.0.0.1` 随机空闲端口）。
 - **契约与权限**：
-  - `requires`：`plugin-routes`、`plugin-data`、`plugin-files`、`plugin-health`（均 `^1.0`）；
-  - `permissions`：`operations = []`、`paths = []`、`network = true`。
+  - `requires`：`plugin-routes`、`plugin-data`、`plugin-files`、`plugin-health`、`host-ops`（均 `^1.0`）；
+  - `permissions`：`operations = ["library.list"]`、`paths = [{ path = "library", mode = "rw" }, { path = "staging", mode = "rw" }]`、`network = true`（用于枚举可选媒体库目录并在隔离模式下将下载成品、海报与 NFO 写入用户选定的媒体库目录）。
 - **运行环境**：需要 **Node.js >= 18**（MovieClaw 官方镜像已内置 `/usr/local/bin/node` v22）；无额外 PyPI 或 npm 第三方依赖。可选 FFmpeg 7.0+ 用于网页端播放极少数仅提供 ByteVC2 (VVC) 片源的高画质转码（CRF 18）。
 - **隔离模式兼容**：
   - 非隔离环境直写 `PLUGIN_FILES` 私有目录；

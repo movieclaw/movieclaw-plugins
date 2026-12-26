@@ -221,6 +221,13 @@
         <button id="dlClose" class="ep-card-x" title="关闭">✕</button>
       </div>
       <p class="muted" id="dlHint"></p>
+      <div class="dl-dir-box">
+        <label class="dl-dir-label" for="dlDirSelect">保存目录</label>
+        <select id="dlDirSelect" class="dl-dir-select" aria-label="下载保存目录">
+          <option value="">加载可用目录…</option>
+        </select>
+        <p id="dlDirErr" class="dl-dir-err" hidden></p>
+      </div>
       <div class="row dl-range">
         <label>起始集 <input id="dlStart" type="number" min="1" step="1"></label>
         <span class="muted">至</span>
@@ -269,7 +276,14 @@
       <h3>下载进度</h3>
       <button id="dlProgClose" class="icon-btn" aria-label="关闭">✕</button>
     </div>
-    <p class="muted dl-prog-hint">下载在服务端后台进行，关闭本卡片不影响任务；完成后文件保存在插件私有 downloads 目录下对应剧名的文件夹。</p>
+    <div class="dl-dir-box dl-dir-box-prog">
+      <label class="dl-dir-label" for="dlProgDirSelect">下载保存目录</label>
+      <select id="dlProgDirSelect" class="dl-dir-select" aria-label="下载保存目录">
+        <option value="">加载可用目录…</option>
+      </select>
+      <p id="dlProgDirErr" class="dl-dir-err" hidden></p>
+    </div>
+    <p class="muted dl-prog-hint">下载在服务端后台进行，关闭本卡片不影响任务；切换目录立即生效，完成后自动按电视剧目录结构落盘（含海报与 NFO）。</p>
     <div id="dlProgList" class="dl-prog-list"></div>
     <div class="row dl-prog-ops">
       <button id="dlProgClear" class="btn">清除已结束</button>

@@ -42,6 +42,7 @@ ENGINE_ENTRY = ENGINE_DIR / "server" / "src" / "main.js"
 ENGINE_CONFIG = ENGINE_DIR / "server" / "config" / "config.json"
 
 KEYSTORE_DATA_KEY = "engine_keystore"
+DOWNLOAD_DIR_DATA_KEY = "download_dir_override"
 _NODE_MAJOR_RE = re.compile(r"^v?(\d+)\.")
 _RAW_EP_FILE_RE = re.compile(r"^第(\d+)集\.mp4$")
 _MIN_NODE_MAJOR = 18
@@ -146,12 +147,14 @@ class EngineManager:
         files: Any,
         health: Any,
         logger: logging.Logger,
+        host_ops: Any = None,
     ) -> None:
         self.settings = settings
         self._store = store
         self._files = files
         self._health = health
         self._logger = logger
+        self._host_ops = host_ops
 
         self._lock = asyncio.Lock()
         self._proc: asyncio.subprocess.Process | None = None
@@ -171,6 +174,12 @@ class EngineManager:
         self.cache_dir: Path | None = None
         self.download_dir: Path | None = None
         self.raw_download_dir: Path | None = None
+        self._default_download_root: Path | None = None
+        self._selected_download_dir: str = settings.download_dir
+        self._download_dir_override_loaded: bool = False
+        self.output_download_root: Path | None = None
+        self._use_plugin_files_for_output: bool = False
+        self.download_dir_error: str | None = None
         self._mirror_downloads: bool = False
         self._mirrored_files: set[tuple[str, int]] = set()
         self._last_keystore_raw: str = ""
@@ -206,17 +215,265 @@ class EngineManager:
             return None
         return self.work_dir / "server" / "config" / "apikeys.json"
 
-    async def _report_health(self, ok: bool, message: str) -> None:
+    async def _report_health(self, ok: bool, message: str, *, key: str = "engine") -> None:
         if self._health is None:
             return
         with contextlib.suppress(Exception):
             if ok:
-                await self._health.ok("engine", message)
+                await self._health.ok(key, message)
             else:
-                await self._health.degraded("engine", message)
+                await self._health.degraded(key, message)
 
-    async def _prepare_workspace(self) -> None:
-        """确定可写的运行目录、缓存目录与下载目录。"""
+    async def _load_download_dir_override(self) -> None:
+        """同步用户在插件页面下拉选择的下载目录（与设置页 download_dir 协调生效）。"""
+        if self._download_dir_override_loaded:
+            return
+        self._download_dir_override_loaded = True
+        self._selected_download_dir = self.settings.download_dir
+        if self._store is None:
+            return
+        saved = None
+        with contextlib.suppress(Exception):
+            saved = await self._store.get(DOWNLOAD_DIR_DATA_KEY)
+        if isinstance(saved, dict):
+            based_on = str(saved.get("based_on_setting") or "").strip()
+            # 若用户在 MovieClaw 设置页修改了 download_dir，则以设置页新值为准；
+            # 否则延续用户在插件页面下拉选择器里保存的目录。
+            if based_on == self.settings.download_dir:
+                self._selected_download_dir = str(saved.get("selected") or "").strip()
+
+    async def _probe_plugin_files_writable(self, target: str) -> tuple[bool, str | None]:
+        """探测目标目录是否已获 PLUGIN_FILES 写授权且宿主可建目录。"""
+        if self._files is None:
+            return False, "PLUGIN_FILES 不可用"
+        try:
+            await self._files.makedirs(target)
+            return True, None
+        except Exception as exc:  # noqa: BLE001
+            return False, str(exc)
+
+    async def resolve_output_download_dir(
+        self,
+        override_path: str | None = None,
+    ) -> tuple[Path | None, str | None]:
+        """解析并校验最终下载目录。
+
+        - 留空：使用插件私有目录 downloads/（直写或经 PLUGIN_FILES）。
+        - 指定自定义绝对路径：优先经 PLUGIN_FILES（支持隔离模式下写入已授权的
+          library / staging 目录），其次在非隔离环境检测进程直写权限；
+          两者均不可用时返回明确中文错误，绝不静默回落到插件私有目录。
+        """
+        await self._prepare_workspace_base()
+        await self._load_download_dir_override()
+        target = (
+            self._selected_download_dir
+            if override_path is None
+            else str(override_path or "").strip()
+        )
+
+        # 1) 默认：插件私有 downloads 目录
+        if not target:
+            if self._default_download_root is None:
+                if self._files is not None:
+                    self._default_download_root = Path(self._files.path("plugin", "downloads"))
+                elif self.download_dir is not None:
+                    self._default_download_root = self.download_dir
+                elif self.work_dir is not None:
+                    self._default_download_root = self.work_dir / "downloads"
+            assert self._default_download_root is not None
+            self.output_download_root = self._default_download_root
+            self._use_plugin_files_for_output = (
+                self.workspace_mode == "isolated" and self._files is not None
+            )
+            self._mirror_downloads = self._use_plugin_files_for_output
+            self.download_dir_error = None
+            await self._report_health(
+                True,
+                f"下载目录就绪：{self.output_download_root}",
+                key="download_dir",
+            )
+            return self.output_download_root, None
+
+        # 2) 自定义目录必须为绝对路径
+        target_path = Path(target)
+        if not target_path.is_absolute():
+            err = f"自定义下载目录必须为绝对路径（当前为「{target}」），例如 /media/manju"
+            self.output_download_root = None
+            self._use_plugin_files_for_output = False
+            self.download_dir_error = err
+            await self._report_health(False, err, key="download_dir")
+            return None, err
+
+        # 3) 优先通过 PLUGIN_FILES 授权通道校验（隔离模式下由宿主以高权限代理建目录与写入）
+        if self._files is not None:
+            ok, pf_err = await self._probe_plugin_files_writable(target)
+            if ok:
+                self.output_download_root = target_path
+                self._use_plugin_files_for_output = True
+                self._mirror_downloads = True
+                self.download_dir_error = None
+                await self._report_health(
+                    True,
+                    f"下载目录就绪（宿主授权）：{target_path}",
+                    key="download_dir",
+                )
+                return self.output_download_root, None
+        else:
+            pf_err = None
+
+        # 4) 回退：非隔离环境或进程拥有 OS 写权限时允许直写
+        if _dir_writable(target_path):
+            self.output_download_root = target_path
+            self._use_plugin_files_for_output = False
+            self._mirror_downloads = False
+            self.download_dir_error = None
+            await self._report_health(
+                True,
+                f"下载目录就绪（直写）：{target_path}",
+                key="download_dir",
+            )
+            return self.output_download_root, None
+
+        # 5) 均不可用：明确报错，绝不静默回落插件私有目录
+        detail = f"（{pf_err}）" if pf_err else ""
+        err = (
+            f"自定义下载目录不可写或未获授权：{target}{detail}。"
+            "在隔离模式下插件仅能写入已添加为 MovieClaw 媒体库根目录或导入目录的路径"
+            "（且需批准插件的 library/staging 读写权限）；请在「下载」下拉列表选择可用目录，"
+            "或先将该目录加入媒体库后再试。"
+        )
+        self.output_download_root = None
+        self._use_plugin_files_for_output = False
+        self.download_dir_error = err
+        self._logger.warning("%s", err)
+        await self._report_health(False, err, key="download_dir")
+        return None, err
+
+    async def ensure_output_download_ready(self) -> tuple[Path | None, str | None]:
+        """发起下载前再次确认目标目录可用（支持用户先设目录、后建媒体库立即生效）。"""
+        return await self.resolve_output_download_dir()
+
+    async def list_download_dir_options(self) -> dict[str, Any]:
+        """列出当前用户可选的全部下载目录（插件私有目录 + 已授权可写的媒体库根目录）。"""
+        await self.resolve_output_download_dir()
+        assert self._default_download_root is not None
+        options: list[dict[str, Any]] = [
+            {
+                "path": "",
+                "resolved_path": str(self._default_download_root),
+                "label": "插件私有目录（默认）",
+                "kind": "plugin",
+                "writable": True,
+            }
+        ]
+        seen_paths: set[str] = {str(self._default_download_root)}
+
+        kind_labels = {"tv": "剧集", "movie": "电影", "video": "其他", "photo": "图片"}
+        kind_order = {"tv": 0, "video": 1, "movie": 2}
+        lib_candidates: list[tuple[int, str, str, str]] = []
+
+        if self._host_ops is not None:
+            try:
+                raw_libs = await asyncio.wait_for(
+                    self._host_ops.call("library.list", {"scope": "all"}),
+                    timeout=5.0,
+                )
+                libs = (
+                    raw_libs.get("data", raw_libs)
+                    if isinstance(raw_libs, dict)
+                    else raw_libs
+                )
+                if isinstance(libs, list):
+                    for lib in libs:
+                        if not isinstance(lib, dict):
+                            continue
+                        lib_name = str(lib.get("name") or f"媒体库 #{lib.get('id', '')}").strip()
+                        lib_kind = str(lib.get("kind") or "tv").strip().lower()
+                        roots = lib.get("root_paths") or []
+                        if not roots and lib.get("primary_root"):
+                            roots = [lib["primary_root"]]
+                        for raw_root in roots:
+                            root_str = str(raw_root or "").strip()
+                            if not root_str or not Path(root_str).is_absolute():
+                                continue
+                            lib_candidates.append(
+                                (kind_order.get(lib_kind, 9), root_str, lib_name, lib_kind)
+                            )
+            except Exception as exc:  # noqa: BLE001
+                self._logger.warning("查询 MovieClaw 媒体库目录列表失败：%s", exc)
+
+        lib_candidates.sort(key=lambda row: (row[0], row[2], row[1]))
+        for _, root_str, lib_name, lib_kind in lib_candidates:
+            if root_str in seen_paths:
+                continue
+            writable = False
+            if self._files is not None:
+                ok, _ = await self._probe_plugin_files_writable(root_str)
+                writable = ok
+            if not writable:
+                writable = _dir_writable(Path(root_str))
+            if not writable:
+                continue
+            seen_paths.add(root_str)
+            k_label = kind_labels.get(lib_kind, lib_kind)
+            options.append(
+                {
+                    "path": root_str,
+                    "resolved_path": root_str,
+                    "label": f"{lib_name}（{k_label}）",
+                    "kind": lib_kind,
+                    "writable": True,
+                }
+            )
+
+        # 若当前配置的自定义路径不在上述列表中，显式附带以便前端展示当前状态与提示
+        cur = self._selected_download_dir
+        if cur and cur not in seen_paths:
+            options.append(
+                {
+                    "path": cur,
+                    "resolved_path": cur,
+                    "label": "当前自定义目录" + ("" if self.download_dir_error is None else "（不可用）"),
+                    "kind": "custom",
+                    "writable": self.download_dir_error is None,
+                }
+            )
+
+        return {
+            "ok": True,
+            "current": cur,
+            "effective_path": str(self.output_download_root or ""),
+            "via": (
+                "plugin_files"
+                if self._use_plugin_files_for_output
+                else ("direct" if self.output_download_root is not None else "invalid")
+            ),
+            "error": self.download_dir_error,
+            "options": options,
+        }
+
+    async def set_download_dir(self, new_path: str) -> dict[str, Any]:
+        """在插件内直接切换下载目录并持久化到 PLUGIN_DATA（立即可用，无需重启）。"""
+        cleaned = str(new_path or "").strip()
+        resolved, err = await self.resolve_output_download_dir(override_path=cleaned)
+        if err is not None or resolved is None:
+            # 恢复当前已保存的生效状态，避免失败的探测污染当前配置
+            await self.resolve_output_download_dir()
+            raise ValueError(err or "目标目录不可用")
+
+        self._selected_download_dir = cleaned
+        if self._store is not None:
+            await self._store.set(
+                DOWNLOAD_DIR_DATA_KEY,
+                {
+                    "selected": cleaned,
+                    "based_on_setting": self.settings.download_dir,
+                },
+            )
+        return await self.list_download_dir_options()
+
+    async def _prepare_workspace_base(self) -> None:
+        """初始化运行目录、缓存目录与默认私有下载目录（幂等）。"""
         if self.work_dir is not None:
             return
 
@@ -232,44 +489,38 @@ class EngineManager:
         if private_runtime is not None and _dir_writable(private_runtime):
             self.workspace_mode = "direct"
             self.work_dir = private_runtime
-            self._mirror_downloads = False
-            if self.settings.download_dir:
-                custom = Path(self.settings.download_dir)
-                if _dir_writable(custom):
-                    self.download_dir = custom
-                else:
-                    self._logger.warning(
-                        "自定义下载目录不可写（%s），回落到插件私有目录 %s",
-                        custom,
-                        private_downloads,
-                    )
-                    self.download_dir = private_downloads or (private_runtime / "downloads")
-            else:
-                self.download_dir = private_downloads or (private_runtime / "downloads")
+            self._default_download_root = private_downloads or (private_runtime / "downloads")
+            self.download_dir = self._default_download_root
         else:
             # Docker root 隔离场景（uid 65534）：TMPDIR 是宿主为该插件分配的专属可写目录
             self.workspace_mode = "isolated"
             self.work_dir = Path(tempfile.gettempdir()) / "hongguo-web-runtime"
             self.work_dir.mkdir(parents=True, exist_ok=True)
-            if self.settings.download_dir and _dir_writable(Path(self.settings.download_dir)):
-                self.download_dir = Path(self.settings.download_dir)
-                self._mirror_downloads = False
-            else:
-                self.download_dir = self.work_dir / "downloads"
-                self.download_dir.mkdir(parents=True, exist_ok=True)
-                self._mirror_downloads = self._files is not None
+            self.download_dir = self.work_dir / "downloads"
+            self.download_dir.mkdir(parents=True, exist_ok=True)
+            self._default_download_root = (
+                private_downloads
+                if private_downloads is not None
+                else (
+                    Path(self._files.path("plugin", "downloads"))
+                    if self._files is not None
+                    else self.download_dir
+                )
+            )
 
         self.cache_dir = self.work_dir / "stream-cache"
         self.cache_dir.mkdir(parents=True, exist_ok=True)
-        # 开启海报与 NFO 生成时，Node 引擎先落盘到临时暂存目录，再由 Python 层统一整理为
-        # MovieClaw 电视剧目录结构（剧名 (年份)/Season NN/剧名 - SxxEyy.mp4 + NFO + poster），
-        # 避免媒体库扫库扫到中间态「第N集.mp4」或产生重复文件。
-        if self.settings.generate_media_metadata:
-            self.raw_download_dir = self.work_dir / "raw-downloads"
-            self.raw_download_dir.mkdir(parents=True, exist_ok=True)
-        else:
-            self.raw_download_dir = self.download_dir
+        # Node 引擎统一先落盘到可写的暂存目录 raw-downloads/，再由 Python 层按最终目标目录
+        # （插件私有目录或用户选定的媒体库目录，支持 PLUGIN_FILES 授权通道）整理或同步落盘，
+        # 这样既支持运行中随时切换下载目录而无需重启 Node，又避免媒体库扫到中间态「第N集.mp4」。
+        self.raw_download_dir = self.work_dir / "raw-downloads"
+        self.raw_download_dir.mkdir(parents=True, exist_ok=True)
         (self.work_dir / "server" / "config").mkdir(parents=True, exist_ok=True)
+
+    async def _prepare_workspace(self) -> None:
+        """确定可写的运行目录、缓存目录与最终下载目录。"""
+        await self._prepare_workspace_base()
+        await self.resolve_output_download_dir()
 
     async def _restore_keystore(self) -> None:
         """启动前把 PLUGIN_DATA 中持久化的 apikeys.json（含 device_id）还原到运行目录。"""
@@ -537,27 +788,40 @@ class EngineManager:
                 pass
         return {"removed": removed, "freed_bytes": freed}
 
-    def _output_downloads_root(self) -> str:
+    def _effective_output_root(self) -> Path | None:
+        if self.output_download_root is not None:
+            return self.output_download_root
+        if self.download_dir_error is not None:
+            return None
         if self._mirror_downloads and self._files is not None:
-            return str(self._files.path("plugin", "downloads"))
-        return str(self.download_dir or "")
+            return Path(self._files.path("plugin", "downloads"))
+        return self.download_dir
+
+    def _use_files_api_for_output(self) -> bool:
+        return (self._use_plugin_files_for_output or self._mirror_downloads) and (
+            self._files is not None
+        )
+
+    def _output_downloads_root(self) -> str:
+        root = self._effective_output_root()
+        return str(root) if root is not None else ""
 
     async def _write_output_bytes(self, rel_parts: tuple[str, ...], data: bytes) -> Path:
-        """统一落盘字节内容到最终下载目录（兼容直写与隔离模式 PLUGIN_FILES）。"""
-        if self._mirror_downloads and self._files is not None:
-            if len(rel_parts) > 1:
-                parent_dir = self._files.path("plugin", "downloads", *rel_parts[:-1])
-                await self._files.makedirs(parent_dir)
-            dst_path = self._files.path("plugin", "downloads", *rel_parts)
-            dst_fp = await self._files.open(dst_path, "wb")
+        """统一落盘字节内容到最终下载目录（兼容直写与 PLUGIN_FILES 授权写入）。"""
+        root = self._effective_output_root()
+        if root is None:
+            raise PermissionError(self.download_dir_error or "下载目录不可用")
+        dst = root.joinpath(*rel_parts)
+        if self._use_files_api_for_output():
+            assert self._files is not None
+            await self._files.makedirs(str(dst.parent))
+            dst_fp = await self._files.open(str(dst), "wb")
             try:
                 dst_fp.write(data)
             finally:
                 dst_fp.close()
-            return Path(dst_path)
+            return dst
 
-        assert self.download_dir is not None
-        dst = self.download_dir.joinpath(*rel_parts)
         dst.parent.mkdir(parents=True, exist_ok=True)
         tmp = dst.with_name(dst.name + ".part")
         await asyncio.to_thread(tmp.write_bytes, data)
@@ -565,14 +829,16 @@ class EngineManager:
         return dst
 
     async def _copy_output_file(self, src: Path, rel_parts: tuple[str, ...]) -> Path:
-        """统一复制视频成品到最终下载目录（兼容直写与隔离模式 PLUGIN_FILES）。"""
-        if self._mirror_downloads and self._files is not None:
-            if len(rel_parts) > 1:
-                parent_dir = self._files.path("plugin", "downloads", *rel_parts[:-1])
-                await self._files.makedirs(parent_dir)
-            dst_path = self._files.path("plugin", "downloads", *rel_parts)
+        """统一复制视频成品到最终下载目录（兼容直写与 PLUGIN_FILES 授权写入）。"""
+        root = self._effective_output_root()
+        if root is None:
+            raise PermissionError(self.download_dir_error or "下载目录不可用")
+        dst = root.joinpath(*rel_parts)
+        if self._use_files_api_for_output():
+            assert self._files is not None
+            await self._files.makedirs(str(dst.parent))
             with src.open("rb") as src_fp:
-                dst_fp = await self._files.open(dst_path, "wb")
+                dst_fp = await self._files.open(str(dst), "wb")
                 try:
                     while True:
                         chunk = src_fp.read(256 * 1024)
@@ -581,10 +847,8 @@ class EngineManager:
                         dst_fp.write(chunk)
                 finally:
                     dst_fp.close()
-            return Path(dst_path)
+            return dst
 
-        assert self.download_dir is not None
-        dst = self.download_dir.joinpath(*rel_parts)
         dst.parent.mkdir(parents=True, exist_ok=True)
         tmp = dst.with_name(dst.name + ".part")
         await asyncio.to_thread(shutil.copy2, src, tmp)
@@ -693,8 +957,9 @@ class EngineManager:
         return poster_filename
 
     async def _mirror_legacy_mp4s(self, task: dict[str, Any]) -> None:
-        """关闭媒体库元数据时，保持隔离模式下的纯 mp4 平铺镜像同步（不碰 .nfo / 图片）。"""
-        if not self._mirror_downloads or self._files is None:
+        """关闭媒体库元数据时，把成品 mp4 同步落盘到目标下载目录（不碰 .nfo / 图片）。"""
+        out_root = self._effective_output_root()
+        if out_root is None:
             return
         raw_dir = task.get("dir")
         if not raw_dir:
@@ -703,9 +968,9 @@ class EngineManager:
         if not src_dir.is_dir():
             return
         series_folder = src_dir.name
-        dst_dir = self._files.path("plugin", "downloads", series_folder)
-        with contextlib.suppress(Exception):
-            await self._files.makedirs(dst_dir)
+        dst_series_dir = out_root / series_folder
+        if src_dir.resolve() == dst_series_dir.resolve():
+            return
 
         for entry in sorted(src_dir.iterdir()):
             if not entry.is_file() or not entry.name.endswith(".mp4"):
@@ -718,10 +983,21 @@ class EngineManager:
             if sig in self._mirrored_files:
                 continue
             try:
-                await self._copy_output_file(entry, (series_folder, entry.name))
+                dst_video = await self._copy_output_file(entry, (series_folder, entry.name))
                 self._mirrored_files.add(sig)
+                if entry.resolve() != dst_video.resolve() and self.raw_download_dir is not None:
+                    with contextlib.suppress(OSError, ValueError):
+                        entry.resolve().relative_to(self.raw_download_dir.resolve())
+                        entry.unlink()
             except Exception as exc:  # noqa: BLE001
-                self._logger.warning("同步下载文件到插件私有目录失败（%s）：%s", entry.name, exc)
+                self._logger.warning("同步下载文件到目标目录失败（%s）：%s", entry.name, exc)
+
+        if task.get("status") != "running" and self.raw_download_dir is not None:
+            with contextlib.suppress(OSError, ValueError):
+                src_dir.resolve().relative_to(self.raw_download_dir.resolve())
+                if not any(src_dir.iterdir()):
+                    src_dir.rmdir()
+        task["dir"] = str(dst_series_dir)
 
     async def sync_download_task(self, task_payload: dict[str, Any]) -> dict[str, Any]:
         """整理下载产物：按开关落盘 MovieClaw 电视剧目录结构 + 海报 + NFO，并补全回执信息。"""
@@ -796,10 +1072,11 @@ class EngineManager:
                         if not any(src_dir.iterdir()):
                             src_dir.rmdir()
 
+            out_root = self._effective_output_root()
             show_dir_display = (
-                self._files.path("plugin", "downloads", meta.show_dir_name)
-                if self._mirror_downloads and self._files is not None
-                else str((self.download_dir / meta.show_dir_name) if self.download_dir else meta.show_dir_name)
+                str(out_root / meta.show_dir_name)
+                if out_root is not None
+                else meta.show_dir_name
             )
             task["dir"] = show_dir_display
             task["media_metadata"] = {
@@ -874,6 +1151,13 @@ class EngineManager:
             "node_version": self.node_version,
             "workspace_mode": self.workspace_mode,
             "download_dir": self._output_downloads_root(),
+            "download_dir_configured": self._selected_download_dir,
+            "download_dir_via": (
+                "plugin_files"
+                if self._use_files_api_for_output()
+                else ("direct" if self._effective_output_root() is not None else "invalid")
+            ),
+            "download_dir_error": self.download_dir_error,
             "generate_media_metadata": self.settings.generate_media_metadata,
             "cache": self.cache_stats(),
             "started_at": self.started_at,
