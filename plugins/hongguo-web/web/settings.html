@@ -365,6 +365,7 @@
       </div>
 
       <div id="probeBanner" class="probe-banner" hidden></div>
+      <div id="noticeBanner" class="probe-banner warn" hidden></div>
     </div>
 
     <footer class="picker-foot">
@@ -392,6 +393,7 @@
   const refreshBtn = document.getElementById('refreshBtn');
   const dirList = document.getElementById('dirList');
   const probeBanner = document.getElementById('probeBanner');
+  const noticeBanner = document.getElementById('noticeBanner');
   const footPath = document.getElementById('footPath');
   const saveMsg = document.getElementById('saveMsg');
   const selectBtn = document.getElementById('selectBtn');
@@ -495,6 +497,7 @@
     currentWritable = false;
     selectBtn.disabled = true;
     setProbe('', '');
+    noticeBanner.hidden = true;
     try {
       const url = `${PLUGIN_API}/download/dir/check?path=${encodeURIComponent(pathStr)}`;
       const resp = await fetch(url, { credentials: 'include' });
@@ -504,6 +507,10 @@
         currentWritable = true;
         selectBtn.disabled = false;
         setProbe('ok', `当前目录可写入（${data.resolved_path}）`);
+        if (data.notice) {
+          noticeBanner.textContent = data.notice;
+          noticeBanner.hidden = false;
+        }
       } else {
         setProbe('warn', data.error || '当前目录无写入权限，请选择已授权目录或其子目录。');
       }

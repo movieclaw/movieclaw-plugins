@@ -415,3 +415,143 @@ async def test_download_dir_check_endpoint_supports_subdirectories_and_rejects_u
         await engine.stop()
     finally:
         locked_parent.chmod(0o755)
+
+
+@pytest.mark.asyncio
+async def test_video_kind_library_still_organizes_tree_and_emits_notice(tmp_path: Path) -> None:
+    """即使目标目录在 MovieClaw 里建为「其他（video）」库，下载产物仍严格按剧目录/Season 01 落盘不平铺，且 check 返回清晰提示。"""
+    private_root = tmp_path / "plugin-private"
+    video_lib_root = tmp_path / "media-manju"
+    tv_lib_root = tmp_path / "media-tv"
+    video_lib_root.mkdir(parents=True)
+    tv_lib_root.mkdir(parents=True)
+
+    files = ScopedFakeFiles(private_root, allowed_roots=[video_lib_root, tv_lib_root])
+    host_ops = FakeHostOps(
+        [
+            {"id": 10, "name": "漫剧", "kind": "video", "root_paths": [str(video_lib_root)]},
+            {"id": 4, "name": "华语剧集", "kind": "tv", "root_paths": [str(tv_lib_root)]},
+        ]
+    )
+    settings = Settings(download_dir=str(video_lib_root), generate_media_metadata=True)
+    engine = EngineManager(
+        settings,
+        store=FakeStore(),
+        files=files,
+        health=FakeHealth(),
+        logger=logging.getLogger("test.hongguo.video_kind"),
+        host_ops=host_ops,
+    )
+    engine.workspace_mode = "isolated"
+    engine.work_dir = tmp_path / "iso-work"
+    engine.raw_download_dir = engine.work_dir / "raw-downloads"
+    engine._default_download_root = Path(files.path("plugin", "downloads"))
+    engine.raw_download_dir.mkdir(parents=True, exist_ok=True)
+
+    # 1) check 接口对「其他（video）」库返回可写 + 友好提示，对「剧集（tv）」库不提示
+    chk_video = await engine.check_download_dir(str(video_lib_root))
+    assert chk_video["writable"] is True
+    assert chk_video["notice"] and "其他" in chk_video["notice"] and "剧集" in chk_video["notice"]
+    chk_tv = await engine.check_download_dir(str(tv_lib_root))
+    assert chk_tv["writable"] is True
+    assert chk_tv["notice"] is None
+
+    # 2) 下载两部不同剧集：各自独立目录 + Season 01，根目录绝无散落文件
+    raw_s1 = engine.raw_download_dir / "测试漫剧第一季"
+    raw_s1.mkdir(parents=True)
+    (raw_s1 / "第1集.mp4").write_bytes(b"ep1-bytes")
+    (raw_s1 / "第2集.mp4").write_bytes(b"ep2-bytes")
+    _attach_fake_node(engine, raw_s1)
+
+    await engine.resolve_output_download_dir()
+    await engine.sync_download_task(
+        {
+            "ok": True,
+            "task": {
+                "id": "dl_v1",
+                "series_id": "9001",
+                "title": "测试漫剧第一季",
+                "dir": str(raw_s1),
+                "total": 2,
+                "done": 2,
+                "status": "done",
+            },
+        }
+    )
+
+    # 确认根目录只有剧集文件夹，没有任何散落文件
+    root_files = [p for p in video_lib_root.iterdir() if p.is_file()]
+    assert root_files == []
+    show_dir = video_lib_root / "测试漫剧 (2026)"
+    assert (show_dir / "poster.jpg").read_bytes() == FAKE_JPEG
+    assert (show_dir / "season01-poster.jpg").read_bytes() == FAKE_JPEG
+    assert (show_dir / "tvshow.nfo").is_file()
+    assert (show_dir / "Season 01" / "测试漫剧 - S01E01.mp4").read_bytes() == b"ep1-bytes"
+    assert (show_dir / "Season 01" / "测试漫剧 - S01E01.nfo").is_file()
+    assert (show_dir / "Season 01" / "测试漫剧 - S01E02.mp4").read_bytes() == b"ep2-bytes"
+    assert (show_dir / "Season 01" / "测试漫剧 - S01E02.nfo").is_file()
+
+    engine._proc = None
+    await engine.stop()
+
+
+@pytest.mark.asyncio
+async def test_sync_download_task_recovers_after_transient_permission_loss(tmp_path: Path) -> None:
+    """下载进行中若目标库被删后重建（短暂失权空窗），sync_download_task 应自动重新探测权限并补齐落盘。"""
+    private_root = tmp_path / "plugin-private"
+    locked_parent = tmp_path / "transient-parent"
+    locked_parent.mkdir(parents=True)
+    lib_root = locked_parent / "media-manju"
+    lib_root.mkdir(parents=True)
+
+    # 初始无权（模拟用户刚删掉旧库准备重建的空窗期）
+    files = ScopedFakeFiles(private_root, allowed_roots=[])
+    settings = Settings(download_dir=str(lib_root), generate_media_metadata=True)
+    engine = EngineManager(
+        settings,
+        store=FakeStore(),
+        files=files,
+        health=FakeHealth(),
+        logger=logging.getLogger("test.hongguo.recover"),
+    )
+    engine.workspace_mode = "isolated"
+    engine.work_dir = tmp_path / "iso-work"
+    engine.raw_download_dir = engine.work_dir / "raw-downloads"
+    engine._default_download_root = Path(files.path("plugin", "downloads"))
+    engine.raw_download_dir.mkdir(parents=True, exist_ok=True)
+
+    raw_s = engine.raw_download_dir / "测试漫剧第一季"
+    raw_s.mkdir(parents=True)
+    (raw_s / "第1集.mp4").write_bytes(b"ep1-recover")
+    _attach_fake_node(engine, raw_s)
+
+    # 强制置为短暂失权缓存态
+    engine.output_download_root = None
+    engine.download_dir_error = "临时失权"
+    # 此时用户已重建好库，恢复 PLUGIN_FILES 授权
+    files.allowed_roots.append(lib_root.resolve())
+
+    payload = await engine.sync_download_task(
+        {
+            "ok": True,
+            "task": {
+                "id": "dl_recover",
+                "series_id": "9001",
+                "title": "测试漫剧第一季",
+                "dir": str(raw_s),
+                "total": 1,
+                "done": 1,
+                "status": "done",
+            },
+        }
+    )
+    assert engine.output_download_root == lib_root
+    assert engine.download_dir_error is None
+    show_dir = lib_root / "测试漫剧 (2026)"
+    assert payload["task"]["dir"] == str(show_dir)
+    assert (show_dir / "Season 01" / "测试漫剧 - S01E01.mp4").read_bytes() == b"ep1-recover"
+    assert (show_dir / "tvshow.nfo").is_file()
+    assert (show_dir / "poster.jpg").read_bytes() == FAKE_JPEG
+
+    engine._proc = None
+    await engine.stop()

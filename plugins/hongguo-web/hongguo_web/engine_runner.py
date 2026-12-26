@@ -263,7 +263,7 @@ class EngineManager:
         if self._default_download_root is not None:
             seen_paths.add(str(self._default_download_root))
 
-        candidates: list[tuple[str, str]] = []
+        candidates: list[tuple[str, str, str]] = []
         if self._host_ops is not None:
             try:
                 raw_libs = await asyncio.wait_for(
@@ -280,6 +280,7 @@ class EngineManager:
                         if not isinstance(lib, dict):
                             continue
                         lib_name = str(lib.get("name") or "").strip()
+                        lib_kind = str(lib.get("kind") or "").strip().lower()
                         roots = lib.get("root_paths") or []
                         if not roots and lib.get("primary_root"):
                             roots = [lib["primary_root"]]
@@ -287,13 +288,13 @@ class EngineManager:
                             root_str = str(raw_root or "").strip()
                             if not root_str or not Path(root_str).is_absolute():
                                 continue
-                            candidates.append((root_str, lib_name))
+                            candidates.append((root_str, lib_name, lib_kind))
             except Exception as exc:  # noqa: BLE001
                 self._logger.warning("查询可写目录候选失败：%s", exc)
 
         candidates.sort(key=lambda row: row[0].casefold())
         result: list[dict[str, Any]] = []
-        for root_str, hint in candidates:
+        for root_str, hint, lib_kind in candidates:
             if root_str in seen_paths:
                 continue
             writable = False
@@ -311,10 +312,53 @@ class EngineManager:
                     "resolved_path": root_str,
                     "label": f"{root_str}（{hint}）" if hint else root_str,
                     "hint": hint,
+                    "library_kind": lib_kind,
                     "writable": True,
                 }
             )
         return result
+
+    async def _library_kind_notice_for_path(self, target_path: Path) -> str | None:
+        """若所选目录归属 MovieClaw「其他（video）」库，返回友好说明（不影响落盘目录结构）。"""
+        if self._host_ops is None:
+            return None
+        try:
+            raw_libs = await asyncio.wait_for(
+                self._host_ops.call("library.list", {"scope": "all"}),
+                timeout=3.0,
+            )
+        except Exception:  # noqa: BLE001
+            return None
+        libs = raw_libs.get("data", raw_libs) if isinstance(raw_libs, dict) else raw_libs
+        if not isinstance(libs, list):
+            return None
+        resolved_target = Path(os.path.normpath(str(target_path)))
+        matched_video_lib: str | None = None
+        for lib in libs:
+            if not isinstance(lib, dict):
+                continue
+            kind = str(lib.get("kind") or "").strip().lower()
+            roots = lib.get("root_paths") or []
+            if not roots and lib.get("primary_root"):
+                roots = [lib["primary_root"]]
+            for raw_root in roots:
+                root_str = str(raw_root or "").strip()
+                if not root_str or not Path(root_str).is_absolute():
+                    continue
+                root_p = Path(os.path.normpath(root_str))
+                if resolved_target == root_p or resolved_target.is_relative_to(root_p):
+                    if kind == "tv":
+                        return None
+                    if kind == "video":
+                        matched_video_lib = str(lib.get("name") or "其他").strip()
+        if matched_video_lib is not None:
+            return (
+                f"提示：插件下载产物会严格按「剧名 (年份)/Season 01/剧名 - S01E01.mp4」+ poster.jpg + tvshow.nfo 整理落盘。"
+                f"但该目录当前在 MovieClaw 中建为「其他」类型媒体库（{matched_video_lib}），"
+                "MovieClaw 的「其他」库按单文件逐集平铺展示、不会按剧集聚合；"
+                "如需在 MovieClaw 媒体库里按剧聚合选集与展示海报，建议将该目录建为「剧集」类型媒体库。"
+            )
+        return None
 
     async def check_download_dir(self, candidate: str) -> dict[str, Any]:
         """只读校验某个目录路径是否可写（供目录浏览器实时提示，不改动当前生效配置）。"""
@@ -329,6 +373,7 @@ class EngineManager:
                 "writable": True,
                 "via": "plugin_files" if (self.workspace_mode == "isolated" and self._files is not None) else "direct",
                 "error": None,
+                "notice": None,
             }
 
         target_path = Path(cleaned)
@@ -340,6 +385,7 @@ class EngineManager:
                 "writable": False,
                 "via": "invalid",
                 "error": f"目录必须为绝对路径（当前为「{cleaned}」）",
+                "notice": None,
             }
 
         pf_err: str | None = None
@@ -351,6 +397,7 @@ class EngineManager:
                 probe = probe.parent
             ok, pf_err = await self._probe_plugin_files_writable(str(probe))
             if ok:
+                notice = await self._library_kind_notice_for_path(target_path)
                 return {
                     "ok": True,
                     "path": cleaned,
@@ -358,12 +405,14 @@ class EngineManager:
                     "writable": True,
                     "via": "plugin_files",
                     "error": None,
+                    "notice": notice,
                 }
 
         probe = target_path
         while not probe.exists() and probe != probe.parent:
             probe = probe.parent
         if probe.is_dir() and _dir_writable(probe):
+            notice = await self._library_kind_notice_for_path(target_path)
             return {
                 "ok": True,
                 "path": cleaned,
@@ -371,6 +420,7 @@ class EngineManager:
                 "writable": True,
                 "via": "direct",
                 "error": None,
+                "notice": notice,
             }
 
         detail = f"（{pf_err}）" if pf_err else ""
@@ -384,6 +434,7 @@ class EngineManager:
                 f"该目录当前无写入权限或未获授权：{cleaned}{detail}。"
                 "隔离模式下仅可写入插件私有目录、或已授权目录及其子目录。"
             ),
+            "notice": None,
         }
 
     async def resolve_output_download_dir(
@@ -1039,8 +1090,10 @@ class EngineManager:
         return poster_filename
 
     async def _mirror_legacy_mp4s(self, task: dict[str, Any]) -> None:
-        """关闭媒体库元数据时，把成品 mp4 同步落盘到目标下载目录（不碰 .nfo / 图片）。"""
+        """关闭媒体库元数据时，把成品 mp4 同步落盘到目标下载目录（按剧名建子目录，绝不平铺）。"""
         out_root = self._effective_output_root()
+        if out_root is None:
+            out_root, _ = await self.resolve_output_download_dir()
         if out_root is None:
             return
         raw_dir = task.get("dir")
@@ -1097,6 +1150,10 @@ class EngineManager:
         task_id = str(task.get("id") or task.get("series_id") or task.get("dir") or "default")
         lock = self._task_sync_locks.setdefault(task_id, asyncio.Lock())
         async with lock:
+            # 下载过程中若用户重建或调整了媒体库/目录授权，自动重新探测恢复写权限，避免后续分集永久卡死
+            if self._effective_output_root() is None:
+                await self.resolve_output_download_dir()
+
             meta = self._task_meta.get(task_id)
             if meta is None:
                 raw_title = str(task.get("title") or "").strip()
@@ -1139,6 +1196,14 @@ class EngineManager:
                             if src_entry.resolve() != dst_video.resolve():
                                 with contextlib.suppress(OSError):
                                     src_entry.unlink()
+                        except PermissionError as exc:
+                            self._logger.warning(
+                                "整理分集与生成 NFO 权限异常（%s 第%d集）：%s；将在下一轮自动重试恢复",
+                                meta.show_title,
+                                ep_idx,
+                                exc,
+                            )
+                            await self.resolve_output_download_dir()
                         except Exception as exc:  # noqa: BLE001
                             self._logger.warning(
                                 "整理分集与生成 NFO 失败（%s 第%d集）：%s",
