@@ -1,7 +1,7 @@
 [plugin]
 id = "hongguo-web"
 title = "红果短剧"
-version = "0.2.3"
+version = "0.2.4"
 entry = "hongguo_web"
 runtime = "process"
 sdk = "^1.0"

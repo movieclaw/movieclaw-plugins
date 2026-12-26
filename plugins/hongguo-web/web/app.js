@@ -1985,7 +1985,8 @@
       for (const opt of data.options) {
         const el = document.createElement('option');
         el.value = opt.path;
-        const suffix = opt.resolved_path ? ' · ' + opt.resolved_path : '';
+        const alreadyHasPath = opt.resolved_path && String(opt.label || '').includes(opt.resolved_path);
+        const suffix = (opt.resolved_path && !alreadyHasPath) ? ' · ' + opt.resolved_path : '';
         el.textContent = opt.label + suffix;
         if (opt.writable === false) el.disabled = false;
         if (opt.path === cur) el.selected = true;

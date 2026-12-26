@@ -222,7 +222,10 @@
       </div>
       <p class="muted" id="dlHint"></p>
       <div class="dl-dir-box">
-        <label class="dl-dir-label" for="dlDirSelect">保存目录</label>
+        <div class="row-inline" style="justify-content:space-between;width:100%;">
+          <label class="dl-dir-label" for="dlDirSelect">保存目录</label>
+          <a class="mini-btn" href="settings.html" title="打开服务器目录浏览器选择任意可写目录">浏览目录…</a>
+        </div>
         <select id="dlDirSelect" class="dl-dir-select" aria-label="下载保存目录">
           <option value="">加载可用目录…</option>
         </select>
@@ -277,7 +280,10 @@
       <button id="dlProgClose" class="icon-btn" aria-label="关闭">✕</button>
     </div>
     <div class="dl-dir-box dl-dir-box-prog">
-      <label class="dl-dir-label" for="dlProgDirSelect">下载保存目录</label>
+      <div class="row-inline" style="justify-content:space-between;width:100%;">
+        <label class="dl-dir-label" for="dlProgDirSelect">下载保存目录</label>
+        <a class="mini-btn" href="settings.html" title="打开服务器目录浏览器选择任意可写目录">浏览目录…</a>
+      </div>
       <select id="dlProgDirSelect" class="dl-dir-select" aria-label="下载保存目录">
         <option value="">加载可用目录…</option>
       </select>

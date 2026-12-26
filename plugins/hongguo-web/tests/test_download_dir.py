@@ -11,13 +11,7 @@ import pytest
 from fastapi import FastAPI
 
 from hongguo_web import build_routers
-from hongguo_web.config import (
-    DOWNLOAD_TARGET_APP_PICKER,
-    DOWNLOAD_TARGET_AUTO_TV,
-    DOWNLOAD_TARGET_CUSTOM,
-    DOWNLOAD_TARGET_PLUGIN_DIR,
-    Settings,
-)
+from hongguo_web.config import Settings
 from hongguo_web.engine_runner import EngineManager
 
 FAKE_JPEG = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00" + (b"\xaa" * 128) + b"\xff\xd9"
@@ -293,9 +287,9 @@ async def test_download_dir_dropdown_list_and_switch_persists(tmp_path: Path) ->
             assert body["ok"] is True
             assert body["current"] == ""
             paths = [o["path"] for o in body["options"]]
-            # 插件默认目录排第一，剧集库优先于电影库，无权目录不出现
+            # 插件默认目录排第一，其余可写目录按路径排序，无权目录不出现
             assert paths == ["", str(lib_tv), str(lib_movie)]
-            assert "红果短剧（剧集）" == body["options"][1]["label"]
+            assert str(lib_tv) in body["options"][1]["label"]
 
             # 切换到 /media-manju 立即生效并持久化
             r2 = await client.put("/download/dir", json={"path": str(lib_tv)})
@@ -344,116 +338,80 @@ async def test_download_dir_dropdown_list_and_switch_persists(tmp_path: Path) ->
         lib_unwritable_parent.chmod(0o755)
 
 
-def test_host_settings_schema_exposes_download_target_select_enum() -> None:
-    """确认 MovieClaw 宿主 SchemaForm 会将 download_target 渲染为原生 <select> 下拉框。"""
+def test_settings_schema_has_single_clean_download_dir_and_picker_page() -> None:
+    """确认宿主设置页仅保留单一干净的 download_dir（无多档策略），并提供独立目录浏览器页面。"""
     from movieclaw_sdk.config_schema import describe_config
 
     desc = describe_config(Settings)
     props = desc["schema"]["properties"]
-    assert "download_target" in props
-    field = props["download_target"]
-    assert field["type"] == "string"
-    assert isinstance(field.get("enum"), list)
-    assert field["enum"] == [
-        DOWNLOAD_TARGET_APP_PICKER,
-        DOWNLOAD_TARGET_AUTO_TV,
-        DOWNLOAD_TARGET_PLUGIN_DIR,
-        DOWNLOAD_TARGET_CUSTOM,
-    ]
-    assert field["default"] == DOWNLOAD_TARGET_APP_PICKER
-    # 独立插件目录设置页存在
+    assert "download_target" not in props
+    assert "download_dir" in props
+    assert props["download_dir"]["title"] == "下载保存目录"
+    assert "/apps/hongguo-web/settings.html" in props["download_dir"]["description"]
+
     settings_html = Path(__file__).resolve().parent.parent / "web" / "settings.html"
     assert settings_html.is_file()
-    assert "/download/dirs" in settings_html.read_text("utf-8")
+    html_text = settings_html.read_text("utf-8")
+    assert "/api/v1/fs/browse" in html_text
+    assert "/download/dir/check" in html_text
+    assert "/api/v1/app/plugins/hongguo-web/settings" in html_text
 
 
 @pytest.mark.asyncio
-async def test_download_target_host_dropdown_modes(tmp_path: Path) -> None:
-    """验证宿主设置页 download_target 四种下拉模式的行为与禁静默回落约束。"""
+async def test_download_dir_check_endpoint_supports_subdirectories_and_rejects_ungranted(
+    tmp_path: Path,
+) -> None:
+    """验证 GET /download/dir/check 只读校验任意子目录可写性，且不污染当前生效目录。"""
     private_root = tmp_path / "plugin-private"
-    lib_tv = tmp_path / "media-manju"
-    lib_movie = tmp_path / "media-movie"
-    lib_tv.mkdir(parents=True)
-    lib_movie.mkdir(parents=True)
+    granted_root = tmp_path / "media-manju"
+    sub_dir = granted_root / "custom-sub"
+    sub_dir.mkdir(parents=True)
+    locked_parent = tmp_path / "locked-check"
+    locked_parent.mkdir(parents=True)
+    locked_parent.chmod(0o555)
+    blocked = locked_parent / "nope"
 
-    files = ScopedFakeFiles(private_root, allowed_roots=[lib_tv, lib_movie])
-    host_ops = FakeHostOps(
-        [
-            {"id": 1, "name": "华语电影", "kind": "movie", "root_paths": [str(lib_movie)]},
-            {"id": 10, "name": "红果短剧", "kind": "tv", "root_paths": [str(lib_tv)]},
-        ]
-    )
+    try:
+        files = ScopedFakeFiles(private_root, allowed_roots=[granted_root])
+        settings = Settings(download_dir=str(granted_root))
+        engine = EngineManager(
+            settings,
+            store=FakeStore(),
+            files=files,
+            health=FakeHealth(),
+            logger=logging.getLogger("test.hongguo.check"),
+        )
+        engine.workspace_mode = "isolated"
+        engine.work_dir = tmp_path / "iso-work"
+        engine.raw_download_dir = engine.work_dir / "raw-downloads"
+        engine._default_download_root = Path(files.path("plugin", "downloads"))
+        engine.raw_download_dir.mkdir(parents=True, exist_ok=True)
+        await engine.resolve_output_download_dir()
 
-    # 1) 自动匹配短剧媒体库：免填 download_dir 即命中「红果短剧」(/media-manju)
-    e_auto = EngineManager(
-        Settings(download_target=DOWNLOAD_TARGET_AUTO_TV, download_dir=""),
-        store=FakeStore(),
-        files=files,
-        health=FakeHealth(),
-        logger=logging.getLogger("test.hongguo.auto"),
-        host_ops=host_ops,
-    )
-    res_auto, err_auto = await e_auto.resolve_output_download_dir()
-    assert err_auto is None
-    assert res_auto == lib_tv
-    assert e_auto.status_snapshot()["download_target"] == DOWNLOAD_TARGET_AUTO_TV
-    await e_auto.stop()
+        app = FastAPI()
+        member, _ = build_routers(engine, settings)
+        app.include_router(member)
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test", trust_env=False) as client:
+            # 1) 已授权目录下的子目录可写
+            r_sub = await client.get("/download/dir/check", params={"path": str(sub_dir)})
+            assert r_sub.status_code == 200
+            assert r_sub.json()["writable"] is True
+            assert r_sub.json()["via"] == "plugin_files"
 
-    # 2) 自动匹配短剧媒体库但系统中无短剧/红果/漫剧库：必须明确报错，绝不误写电影库或插件私有目录
-    host_ops_no_short = FakeHostOps(
-        [{"id": 1, "name": "华语电影", "kind": "movie", "root_paths": [str(lib_movie)]}]
-    )
-    e_auto_miss = EngineManager(
-        Settings(download_target=DOWNLOAD_TARGET_AUTO_TV, download_dir=""),
-        store=FakeStore(),
-        files=files,
-        health=FakeHealth(),
-        logger=logging.getLogger("test.hongguo.auto.miss"),
-        host_ops=host_ops_no_short,
-    )
-    res_miss, err_miss = await e_auto_miss.resolve_output_download_dir()
-    assert res_miss is None
-    assert err_miss is not None and "红果 / 短剧 / 漫剧" in err_miss
-    await e_auto_miss.stop()
+            # 2) 未授权目录返回 writable=False 且给出明确中文说明，且不改变当前生效路径
+            r_bad = await client.get("/download/dir/check", params={"path": str(blocked)})
+            assert r_bad.status_code == 200
+            assert r_bad.json()["writable"] is False
+            assert "无写入权限" in r_bad.json()["error"]
+            assert engine.output_download_root == granted_root
+            assert engine.download_dir_error is None
 
-    # 3) 插件私有目录模式：即使下方填了 download_dir，也强制落盘到插件 downloads/
-    e_priv = EngineManager(
-        Settings(download_target=DOWNLOAD_TARGET_PLUGIN_DIR, download_dir=str(lib_movie)),
-        store=FakeStore(),
-        files=files,
-        health=FakeHealth(),
-        logger=logging.getLogger("test.hongguo.priv"),
-        host_ops=host_ops,
-    )
-    res_priv, err_priv = await e_priv.resolve_output_download_dir()
-    assert err_priv is None
-    assert res_priv == Path(files.path("plugin", "downloads"))
-    await e_priv.stop()
-
-    # 4) 手动指定绝对路径模式但 download_dir 为空：必须明确报错，绝不静默落回插件目录
-    e_custom_empty = EngineManager(
-        Settings(download_target=DOWNLOAD_TARGET_CUSTOM, download_dir=""),
-        store=FakeStore(),
-        files=files,
-        health=FakeHealth(),
-        logger=logging.getLogger("test.hongguo.custom.empty"),
-        host_ops=host_ops,
-    )
-    res_ce, err_ce = await e_custom_empty.resolve_output_download_dir()
-    assert res_ce is None
-    assert err_ce is not None and "为空" in err_ce
-    await e_custom_empty.stop()
-
-    # 5) 手动指定绝对路径模式且路径已授权：正确生效
-    e_custom_ok = EngineManager(
-        Settings(download_target=DOWNLOAD_TARGET_CUSTOM, download_dir=str(lib_movie)),
-        store=FakeStore(),
-        files=files,
-        health=FakeHealth(),
-        logger=logging.getLogger("test.hongguo.custom.ok"),
-        host_ops=host_ops,
-    )
-    res_cok, err_cok = await e_custom_ok.resolve_output_download_dir()
-    assert err_cok is None
-    assert res_cok == lib_movie
-    await e_custom_ok.stop()
+            # 3) 选中该子目录并保存
+            r_set = await client.put("/download/dir", json={"path": str(sub_dir)})
+            assert r_set.status_code == 200
+            assert r_set.json()["current"] == str(sub_dir)
+            assert r_set.json()["effective_path"] == str(sub_dir)
+        await engine.stop()
+    finally:
+        locked_parent.chmod(0o755)

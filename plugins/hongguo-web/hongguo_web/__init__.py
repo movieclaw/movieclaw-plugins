@@ -579,6 +579,16 @@ def build_routers(
     async def download_dirs() -> dict[str, Any]:
         return await engine.list_download_dir_options()
 
+    @member.get(
+        "/download/dir/check",
+        operation_id=f"plugins.{PLUGIN_ID}.download-dir-check",
+        summary="校验指定目录是否具有下载写入权限（只读探针）",
+    )
+    async def download_dir_check(
+        path: str = Query(default="", description="待校验的绝对目录路径，留空代表插件私有目录"),
+    ) -> dict[str, Any]:
+        return await engine.check_download_dir(path)
+
     @member.put(
         "/download/dir",
         operation_id=f"plugins.{PLUGIN_ID}.download-dir-set",

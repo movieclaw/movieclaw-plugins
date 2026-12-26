@@ -26,13 +26,7 @@ from typing import Any
 
 import httpx
 
-from .config import (
-    DOWNLOAD_TARGET_APP_PICKER,
-    DOWNLOAD_TARGET_AUTO_TV,
-    DOWNLOAD_TARGET_CUSTOM,
-    DOWNLOAD_TARGET_PLUGIN_DIR,
-    Settings,
-)
+from .config import Settings
 from .media_meta import (
     MetadataCollector,
     SeriesMetadata,
@@ -182,7 +176,6 @@ class EngineManager:
         self.raw_download_dir: Path | None = None
         self._default_download_root: Path | None = None
         self._selected_download_dir: str = settings.download_dir
-        self._has_explicit_app_override: bool = False
         self._download_dir_override_loaded: bool = False
         self.output_download_root: Path | None = None
         self._use_plugin_files_for_output: bool = False
@@ -232,11 +225,10 @@ class EngineManager:
                 await self._health.degraded(key, message)
 
     async def _load_download_dir_override(self) -> None:
-        """同步用户在插件页面下拉选择的下载目录（与设置页 download_target / download_dir 协调生效）。"""
+        """同步用户在目录选择器中保存的下载目录（与设置页 download_dir 协调生效）。"""
         if self._download_dir_override_loaded:
             return
         self._download_dir_override_loaded = True
-        self._has_explicit_app_override = False
         self._selected_download_dir = self.settings.download_dir
         if self._store is None:
             return
@@ -246,23 +238,14 @@ class EngineManager:
         if not isinstance(saved, dict):
             return
         based_on = saved.get("based_on_setting")
-        matched = False
         if isinstance(based_on, dict):
-            matched = (
-                str(based_on.get("target") or "") == self.settings.download_target
-                and str(based_on.get("dir") or "").strip() == self.settings.download_dir
-            )
-        elif isinstance(based_on, str):
-            # 兼容 v0.2.2 持久化格式
-            matched = (
-                self.settings.download_target == DOWNLOAD_TARGET_APP_PICKER
-                and based_on.strip() == self.settings.download_dir
-            )
-        # 若用户在 MovieClaw 设置页修改了 download_target 或 download_dir，则以设置页新值为准；
-        # 否则延续用户在插件页面下拉选择器里保存的目录。
-        if matched:
+            based_dir = str(based_on.get("dir") or "").strip()
+        else:
+            based_dir = str(based_on or "").strip()
+        # 若用户在 MovieClaw 设置页修改了 download_dir，则以设置页新值为准；
+        # 否则沿用目录选择器最近保存的路径。
+        if based_dir == self.settings.download_dir:
             self._selected_download_dir = str(saved.get("selected") or "").strip()
-            self._has_explicit_app_override = True
 
     async def _probe_plugin_files_writable(self, target: str) -> tuple[bool, str | None]:
         """探测目标目录是否已获 PLUGIN_FILES 写授权且宿主可建目录。"""
@@ -274,16 +257,13 @@ class EngineManager:
         except Exception as exc:  # noqa: BLE001
             return False, str(exc)
 
-    async def _discover_writable_libraries(self) -> list[dict[str, Any]]:
-        """通过 HOST_OPS library.list 枚举所有已授权且可写的 MovieClaw 媒体库根目录。"""
+    async def _discover_writable_dirs(self) -> list[dict[str, Any]]:
+        """枚举当前已授权且可写的目录入口（供目录选择器快捷跳转，不绑定特定媒体库逻辑）。"""
         seen_paths: set[str] = set()
         if self._default_download_root is not None:
             seen_paths.add(str(self._default_download_root))
 
-        kind_labels = {"tv": "剧集", "movie": "电影", "video": "其他", "photo": "图片"}
-        kind_order = {"tv": 0, "video": 1, "movie": 2}
-        lib_candidates: list[tuple[int, str, str, str]] = []
-
+        candidates: list[tuple[str, str]] = []
         if self._host_ops is not None:
             try:
                 raw_libs = await asyncio.wait_for(
@@ -299,8 +279,7 @@ class EngineManager:
                     for lib in libs:
                         if not isinstance(lib, dict):
                             continue
-                        lib_name = str(lib.get("name") or f"媒体库 #{lib.get('id', '')}").strip()
-                        lib_kind = str(lib.get("kind") or "tv").strip().lower()
+                        lib_name = str(lib.get("name") or "").strip()
                         roots = lib.get("root_paths") or []
                         if not roots and lib.get("primary_root"):
                             roots = [lib["primary_root"]]
@@ -308,15 +287,13 @@ class EngineManager:
                             root_str = str(raw_root or "").strip()
                             if not root_str or not Path(root_str).is_absolute():
                                 continue
-                            lib_candidates.append(
-                                (kind_order.get(lib_kind, 9), root_str, lib_name, lib_kind)
-                            )
+                            candidates.append((root_str, lib_name))
             except Exception as exc:  # noqa: BLE001
-                self._logger.warning("查询 MovieClaw 媒体库目录列表失败：%s", exc)
+                self._logger.warning("查询可写目录候选失败：%s", exc)
 
-        lib_candidates.sort(key=lambda row: (row[0], row[2], row[1]))
+        candidates.sort(key=lambda row: row[0].casefold())
         result: list[dict[str, Any]] = []
-        for _, root_str, lib_name, lib_kind in lib_candidates:
+        for root_str, hint in candidates:
             if root_str in seen_paths:
                 continue
             writable = False
@@ -328,43 +305,86 @@ class EngineManager:
             if not writable:
                 continue
             seen_paths.add(root_str)
-            k_label = kind_labels.get(lib_kind, lib_kind)
             result.append(
                 {
                     "path": root_str,
                     "resolved_path": root_str,
-                    "name": lib_name,
-                    "label": f"{lib_name}（{k_label}）",
-                    "kind": lib_kind,
+                    "label": f"{root_str}（{hint}）" if hint else root_str,
+                    "hint": hint,
                     "writable": True,
                 }
             )
         return result
 
-    @staticmethod
-    def _pick_auto_short_drama_library(libs: list[dict[str, Any]]) -> dict[str, Any] | None:
-        """按优先级自动挑选名称包含红果 / 短剧 / 漫剧的可写媒体库（剧集库优先）。"""
-        scored: list[tuple[int, int, dict[str, Any]]] = []
-        for idx, lib in enumerate(libs):
-            name = str(lib.get("name") or lib.get("label") or "").lower()
-            kind = str(lib.get("kind") or "").lower()
-            is_hongguo = any(k in name for k in ("红果", "hongguo"))
-            is_short = any(k in name for k in ("短剧", "漫剧", "微短剧"))
-            if not (is_hongguo or is_short):
-                continue
-            if kind == "tv" and is_hongguo:
-                rank = 0
-            elif kind == "tv" and is_short:
-                rank = 1
-            elif is_hongguo:
-                rank = 2
-            else:
-                rank = 3
-            scored.append((rank, idx, lib))
-        if not scored:
-            return None
-        scored.sort(key=lambda row: (row[0], row[1]))
-        return scored[0][2]
+    async def check_download_dir(self, candidate: str) -> dict[str, Any]:
+        """只读校验某个目录路径是否可写（供目录浏览器实时提示，不改动当前生效配置）。"""
+        await self._prepare_workspace_base()
+        cleaned = str(candidate or "").strip()
+        if not cleaned:
+            assert self._default_download_root is not None
+            return {
+                "ok": True,
+                "path": "",
+                "resolved_path": str(self._default_download_root),
+                "writable": True,
+                "via": "plugin_files" if (self.workspace_mode == "isolated" and self._files is not None) else "direct",
+                "error": None,
+            }
+
+        target_path = Path(cleaned)
+        if not target_path.is_absolute():
+            return {
+                "ok": True,
+                "path": cleaned,
+                "resolved_path": cleaned,
+                "writable": False,
+                "via": "invalid",
+                "error": f"目录必须为绝对路径（当前为「{cleaned}」）",
+            }
+
+        pf_err: str | None = None
+        if self._files is not None:
+            # 仅对已存在目录调用 makedirs（no-op 且会触发宿主 check(write=True) 鉴权）；
+            # 若目录尚未创建，向上校验最近存在的祖先目录，避免浏览时误建目录。
+            probe = target_path
+            while not probe.exists() and probe != probe.parent:
+                probe = probe.parent
+            ok, pf_err = await self._probe_plugin_files_writable(str(probe))
+            if ok:
+                return {
+                    "ok": True,
+                    "path": cleaned,
+                    "resolved_path": cleaned,
+                    "writable": True,
+                    "via": "plugin_files",
+                    "error": None,
+                }
+
+        probe = target_path
+        while not probe.exists() and probe != probe.parent:
+            probe = probe.parent
+        if probe.is_dir() and _dir_writable(probe):
+            return {
+                "ok": True,
+                "path": cleaned,
+                "resolved_path": cleaned,
+                "writable": True,
+                "via": "direct",
+                "error": None,
+            }
+
+        detail = f"（{pf_err}）" if pf_err else ""
+        return {
+            "ok": True,
+            "path": cleaned,
+            "resolved_path": cleaned,
+            "writable": False,
+            "via": "invalid",
+            "error": (
+                f"该目录当前无写入权限或未获授权：{cleaned}{detail}。"
+                "隔离模式下仅可写入插件私有目录、或已授权目录及其子目录。"
+            ),
+        }
 
     async def resolve_output_download_dir(
         self,
@@ -372,65 +392,18 @@ class EngineManager:
     ) -> tuple[Path | None, str | None]:
         """解析并校验最终下载目录。
 
-        优先级与模式：
-        - 显式传入 override_path（用于切换校验）或用户在插件页下拉保存了目录覆盖：校验该路径；
-        - 否则遵循宿主设置页「下载保存位置」（download_target）：
-          1. 插件私有目录（downloads/）→ 固定写入插件 downloads/；
-          2. 自动匹配短剧媒体库（红果 / 短剧 / 漫剧）→ 经 HOST_OPS 自动挑选可写短剧库，未命中明确报错；
-          3. 使用下方手动填写的绝对路径 → 严格校验 download_dir，为空或无权限时明确报错；
-          4. 跟随插件页动态目录选择 → 使用已选目录或 download_dir，未设时默认插件 downloads/。
-        所有不可用情况均返回明确中文错误并上报降级健康，绝不静默回落插件私有目录。
+        - 留空：使用插件私有目录 downloads/（直写或经 PLUGIN_FILES）。
+        - 指定绝对路径：优先经 PLUGIN_FILES（支持隔离模式下写入已授权目录及其任意子目录），
+          其次在非隔离环境检测进程直写权限；均不可用时返回明确中文错误并上报降级健康，
+          绝不静默回落插件私有目录。
         """
         await self._prepare_workspace_base()
         await self._load_download_dir_override()
-
-        if override_path is not None:
-            target = str(override_path or "").strip()
-        elif self._has_explicit_app_override:
-            target = self._selected_download_dir
-        else:
-            mode = self.settings.download_target
-            if mode == DOWNLOAD_TARGET_PLUGIN_DIR:
-                target = ""
-                self._selected_download_dir = ""
-            elif mode == DOWNLOAD_TARGET_AUTO_TV:
-                libs = await self._discover_writable_libraries()
-                matched = self._pick_auto_short_drama_library(libs)
-                if matched is None:
-                    err = (
-                        f"未找到名称包含「红果 / 短剧 / 漫剧」且已授权可写的媒体库目录"
-                        f"（当前检测到 {len(libs)} 个可用媒体库）；"
-                        "请新建对应剧集媒体库，或在「下载保存位置」改选「跟随插件页动态目录选择」后"
-                        "前往 /apps/hongguo-web/settings.html 从全部媒体库中下拉任选。"
-                    )
-                    self.output_download_root = None
-                    self._use_plugin_files_for_output = False
-                    self._mirror_downloads = False
-                    self.download_dir_error = err
-                    self._logger.warning("%s", err)
-                    await self._report_health(False, err, key="download_dir")
-                    return None, err
-                target = str(matched["path"])
-                self._selected_download_dir = target
-            elif mode == DOWNLOAD_TARGET_CUSTOM:
-                target = self.settings.download_dir
-                self._selected_download_dir = target
-                if not target:
-                    err = (
-                        "当前「下载保存位置」已设为「使用下方手动填写的绝对路径」，"
-                        "但「手动指定下载目录」为空；请填写已授权的绝对路径（如 /media/manju），"
-                        "或将「下载保存位置」改选为其他选项。"
-                    )
-                    self.output_download_root = None
-                    self._use_plugin_files_for_output = False
-                    self._mirror_downloads = False
-                    self.download_dir_error = err
-                    self._logger.warning("%s", err)
-                    await self._report_health(False, err, key="download_dir")
-                    return None, err
-            else:
-                # DOWNLOAD_TARGET_APP_PICKER（默认）
-                target = self._selected_download_dir
+        target = (
+            self._selected_download_dir
+            if override_path is None
+            else str(override_path or "").strip()
+        )
 
         # 1) 默认：插件私有 downloads 目录
         if not target:
@@ -458,14 +431,14 @@ class EngineManager:
         # 2) 自定义目录必须为绝对路径
         target_path = Path(target)
         if not target_path.is_absolute():
-            err = f"自定义下载目录必须为绝对路径（当前为「{target}」），例如 /media/manju"
+            err = f"下载目录必须为绝对路径（当前为「{target}」），例如 /media/manju"
             self.output_download_root = None
             self._use_plugin_files_for_output = False
             self.download_dir_error = err
             await self._report_health(False, err, key="download_dir")
             return None, err
 
-        # 3) 优先通过 PLUGIN_FILES 授权通道校验（隔离模式下由宿主以高权限代理建目录与写入）
+        # 3) 优先通过 PLUGIN_FILES 授权通道校验（隔离模式下由宿主代理建目录与写入）
         if self._files is not None:
             ok, pf_err = await self._probe_plugin_files_writable(target)
             if ok:
@@ -498,10 +471,9 @@ class EngineManager:
         # 5) 均不可用：明确报错，绝不静默回落插件私有目录
         detail = f"（{pf_err}）" if pf_err else ""
         err = (
-            f"自定义下载目录不可写或未获授权：{target}{detail}。"
-            "在隔离模式下插件仅能写入已添加为 MovieClaw 媒体库根目录或导入目录的路径"
-            "（且需批准插件的 library/staging 读写权限）；请在「下载保存位置」选择可用模式，"
-            "前往 /apps/hongguo-web/settings.html 下拉选择目录，或先将该目录加入媒体库后再试。"
+            f"下载目录不可写或未获授权：{target}{detail}。"
+            "在隔离模式下插件仅能写入插件私有目录，或已授权目录及其子目录；"
+            "请打开目录选择器（/apps/hongguo-web/settings.html）选择其他可用目录。"
         )
         self.output_download_root = None
         self._use_plugin_files_for_output = False
@@ -511,11 +483,11 @@ class EngineManager:
         return None, err
 
     async def ensure_output_download_ready(self) -> tuple[Path | None, str | None]:
-        """发起下载前再次确认目标目录可用（支持用户先设目录、后建媒体库立即生效）。"""
+        """发起下载前再次确认目标目录可用。"""
         return await self.resolve_output_download_dir()
 
     async def list_download_dir_options(self) -> dict[str, Any]:
-        """列出当前用户可选的全部下载目录（插件私有目录 + 已授权可写的媒体库根目录）。"""
+        """列出当前可用下载目录（插件私有目录 + 已授权可写目录快捷入口 + 当前选中目录）。"""
         await self.resolve_output_download_dir()
         assert self._default_download_root is not None
         options: list[dict[str, Any]] = [
@@ -523,46 +495,37 @@ class EngineManager:
                 "path": "",
                 "resolved_path": str(self._default_download_root),
                 "label": "插件私有目录（默认）",
-                "kind": "plugin",
+                "hint": "",
                 "writable": True,
             }
         ]
         seen_paths: set[str] = {str(self._default_download_root)}
 
-        for lib in await self._discover_writable_libraries():
-            p = str(lib["path"])
+        for item in await self._discover_writable_dirs():
+            p = str(item["path"])
             if p in seen_paths:
                 continue
             seen_paths.add(p)
-            options.append(
-                {
-                    "path": p,
-                    "resolved_path": p,
-                    "label": lib["label"],
-                    "kind": lib["kind"],
-                    "writable": True,
-                }
-            )
+            options.append(item)
 
-        # 若当前配置的自定义路径不在上述列表中，显式附带以便前端展示当前状态与提示
+        # 若当前选中的路径（如某个子目录）不在上述快捷入口中，显式附带以便前端回显
         cur = self._selected_download_dir
         if cur and cur not in seen_paths:
             options.append(
                 {
                     "path": cur,
                     "resolved_path": cur,
-                    "label": "当前自定义目录" + ("" if self.download_dir_error is None else "（不可用）"),
-                    "kind": "custom",
+                    "label": cur + ("" if self.download_dir_error is None else "（不可用）"),
+                    "hint": "",
                     "writable": self.download_dir_error is None,
                 }
             )
 
         return {
             "ok": True,
-            "download_target": self.settings.download_target,
-            "override_active": self._has_explicit_app_override,
             "current": cur,
             "effective_path": str(self.output_download_root or ""),
+            "default_path": str(self._default_download_root),
             "via": (
                 "plugin_files"
                 if self._use_plugin_files_for_output
@@ -573,25 +536,20 @@ class EngineManager:
         }
 
     async def set_download_dir(self, new_path: str) -> dict[str, Any]:
-        """在插件内直接切换下载目录并持久化到 PLUGIN_DATA（立即可用，无需重启）。"""
+        """切换并保存下载目录（严格校验权限，持久化到 PLUGIN_DATA，立即生效）。"""
         cleaned = str(new_path or "").strip()
         resolved, err = await self.resolve_output_download_dir(override_path=cleaned)
         if err is not None or resolved is None:
-            # 恢复当前已保存的生效状态，避免失败的探测污染当前配置
             await self.resolve_output_download_dir()
             raise ValueError(err or "目标目录不可用")
 
         self._selected_download_dir = cleaned
-        self._has_explicit_app_override = True
         if self._store is not None:
             await self._store.set(
                 DOWNLOAD_DIR_DATA_KEY,
                 {
                     "selected": cleaned,
-                    "based_on_setting": {
-                        "target": self.settings.download_target,
-                        "dir": self.settings.download_dir,
-                    },
+                    "based_on_setting": self.settings.download_dir,
                 },
             )
         return await self.list_download_dir_options()
@@ -1274,7 +1232,6 @@ class EngineManager:
             "node_bin": self.node_bin,
             "node_version": self.node_version,
             "workspace_mode": self.workspace_mode,
-            "download_target": self.settings.download_target,
             "download_dir": self._output_downloads_root(),
             "download_dir_configured": self._selected_download_dir,
             "download_dir_via": (
