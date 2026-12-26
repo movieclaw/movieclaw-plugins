@@ -19,8 +19,12 @@
   - 设置项 `generate_media_metadata` 默认开启（可按需关闭）；
   - 下载完成后自动按 MovieClaw / Kodi 电视剧目录结构落盘：`剧名 (年份)/Season 01/剧名 - S01E01.mp4`；
   - 自动通过内置 `/img` 代理下载并魔数校验 `poster.jpg` / `season01-poster.jpg`（取不到时不写空文件也不留空引用），生成 Kodi / MovieClaw 兼容的 `tvshow.nfo` 与分集 `.nfo`，可直接挂载为 MovieClaw 剧集库扫描展示。
+- **下载保存位置选择与隔离模式兼容**：
+  - MovieClaw 插件设置页直接提供「下载保存位置」（`download_target`）原生下拉选择：支持「自动匹配短剧媒体库（红果 / 短剧 / 漫剧）」「跟随插件页动态目录选择（可任选全部媒体库）」「插件私有目录（downloads/）」「使用下方手动填写的绝对路径」4 种模式；
+  - 提供独立目录设置页 `/apps/hongguo-web/settings.html`（及下载弹层内选择器），经 `GET /download/dirs` / `PUT /download/dir` 动态枚举全部已授权可写的 MovieClaw 媒体库根目录，一键切换即时生效；
+  - 不可用目录或未命中短剧库时明确报错并上报 `download_dir` 降级健康，绝不静默落回插件私有目录。
 - **插件后端 API & 管理员接口**（`/api/v1/plugins/hongguo-web/*`）：
-  - 成员区：`/health`、`/rank`、`/latest`、`/filters`、`/browse`、`/search`、`/episodes`、`/seasons`、`/play`、`/video_url`、`/stream`、`/prewarm`、`/img`、`/share/resolve`、`/download/task`、`/download/task/retry`、`/transcode/start`、`/transcode/status`；
+  - 成员区：`/health`、`/rank`、`/latest`、`/filters`、`/browse`、`/search`、`/episodes`、`/seasons`、`/play`、`/video_url`、`/stream`、`/prewarm`、`/img`、`/share/resolve`、`/download/dirs`、`/download/dir`、`/download/task`、`/download/task/retry`、`/transcode/start`、`/transcode/status`；
   - 管理员区：`/admin/status`、`/admin/restart`、`/admin/cache`。
 
 ## 架构、权限与环境要求

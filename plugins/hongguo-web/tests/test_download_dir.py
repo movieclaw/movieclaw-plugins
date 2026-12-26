@@ -11,7 +11,13 @@ import pytest
 from fastapi import FastAPI
 
 from hongguo_web import build_routers
-from hongguo_web.config import Settings
+from hongguo_web.config import (
+    DOWNLOAD_TARGET_APP_PICKER,
+    DOWNLOAD_TARGET_AUTO_TV,
+    DOWNLOAD_TARGET_CUSTOM,
+    DOWNLOAD_TARGET_PLUGIN_DIR,
+    Settings,
+)
 from hongguo_web.engine_runner import EngineManager
 
 FAKE_JPEG = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00" + (b"\xaa" * 128) + b"\xff\xd9"
@@ -336,3 +342,118 @@ async def test_download_dir_dropdown_list_and_switch_persists(tmp_path: Path) ->
         await engine3.stop()
     finally:
         lib_unwritable_parent.chmod(0o755)
+
+
+def test_host_settings_schema_exposes_download_target_select_enum() -> None:
+    """确认 MovieClaw 宿主 SchemaForm 会将 download_target 渲染为原生 <select> 下拉框。"""
+    from movieclaw_sdk.config_schema import describe_config
+
+    desc = describe_config(Settings)
+    props = desc["schema"]["properties"]
+    assert "download_target" in props
+    field = props["download_target"]
+    assert field["type"] == "string"
+    assert isinstance(field.get("enum"), list)
+    assert field["enum"] == [
+        DOWNLOAD_TARGET_APP_PICKER,
+        DOWNLOAD_TARGET_AUTO_TV,
+        DOWNLOAD_TARGET_PLUGIN_DIR,
+        DOWNLOAD_TARGET_CUSTOM,
+    ]
+    assert field["default"] == DOWNLOAD_TARGET_APP_PICKER
+    # 独立插件目录设置页存在
+    settings_html = Path(__file__).resolve().parent.parent / "web" / "settings.html"
+    assert settings_html.is_file()
+    assert "/download/dirs" in settings_html.read_text("utf-8")
+
+
+@pytest.mark.asyncio
+async def test_download_target_host_dropdown_modes(tmp_path: Path) -> None:
+    """验证宿主设置页 download_target 四种下拉模式的行为与禁静默回落约束。"""
+    private_root = tmp_path / "plugin-private"
+    lib_tv = tmp_path / "media-manju"
+    lib_movie = tmp_path / "media-movie"
+    lib_tv.mkdir(parents=True)
+    lib_movie.mkdir(parents=True)
+
+    files = ScopedFakeFiles(private_root, allowed_roots=[lib_tv, lib_movie])
+    host_ops = FakeHostOps(
+        [
+            {"id": 1, "name": "华语电影", "kind": "movie", "root_paths": [str(lib_movie)]},
+            {"id": 10, "name": "红果短剧", "kind": "tv", "root_paths": [str(lib_tv)]},
+        ]
+    )
+
+    # 1) 自动匹配短剧媒体库：免填 download_dir 即命中「红果短剧」(/media-manju)
+    e_auto = EngineManager(
+        Settings(download_target=DOWNLOAD_TARGET_AUTO_TV, download_dir=""),
+        store=FakeStore(),
+        files=files,
+        health=FakeHealth(),
+        logger=logging.getLogger("test.hongguo.auto"),
+        host_ops=host_ops,
+    )
+    res_auto, err_auto = await e_auto.resolve_output_download_dir()
+    assert err_auto is None
+    assert res_auto == lib_tv
+    assert e_auto.status_snapshot()["download_target"] == DOWNLOAD_TARGET_AUTO_TV
+    await e_auto.stop()
+
+    # 2) 自动匹配短剧媒体库但系统中无短剧/红果/漫剧库：必须明确报错，绝不误写电影库或插件私有目录
+    host_ops_no_short = FakeHostOps(
+        [{"id": 1, "name": "华语电影", "kind": "movie", "root_paths": [str(lib_movie)]}]
+    )
+    e_auto_miss = EngineManager(
+        Settings(download_target=DOWNLOAD_TARGET_AUTO_TV, download_dir=""),
+        store=FakeStore(),
+        files=files,
+        health=FakeHealth(),
+        logger=logging.getLogger("test.hongguo.auto.miss"),
+        host_ops=host_ops_no_short,
+    )
+    res_miss, err_miss = await e_auto_miss.resolve_output_download_dir()
+    assert res_miss is None
+    assert err_miss is not None and "红果 / 短剧 / 漫剧" in err_miss
+    await e_auto_miss.stop()
+
+    # 3) 插件私有目录模式：即使下方填了 download_dir，也强制落盘到插件 downloads/
+    e_priv = EngineManager(
+        Settings(download_target=DOWNLOAD_TARGET_PLUGIN_DIR, download_dir=str(lib_movie)),
+        store=FakeStore(),
+        files=files,
+        health=FakeHealth(),
+        logger=logging.getLogger("test.hongguo.priv"),
+        host_ops=host_ops,
+    )
+    res_priv, err_priv = await e_priv.resolve_output_download_dir()
+    assert err_priv is None
+    assert res_priv == Path(files.path("plugin", "downloads"))
+    await e_priv.stop()
+
+    # 4) 手动指定绝对路径模式但 download_dir 为空：必须明确报错，绝不静默落回插件目录
+    e_custom_empty = EngineManager(
+        Settings(download_target=DOWNLOAD_TARGET_CUSTOM, download_dir=""),
+        store=FakeStore(),
+        files=files,
+        health=FakeHealth(),
+        logger=logging.getLogger("test.hongguo.custom.empty"),
+        host_ops=host_ops,
+    )
+    res_ce, err_ce = await e_custom_empty.resolve_output_download_dir()
+    assert res_ce is None
+    assert err_ce is not None and "为空" in err_ce
+    await e_custom_empty.stop()
+
+    # 5) 手动指定绝对路径模式且路径已授权：正确生效
+    e_custom_ok = EngineManager(
+        Settings(download_target=DOWNLOAD_TARGET_CUSTOM, download_dir=str(lib_movie)),
+        store=FakeStore(),
+        files=files,
+        health=FakeHealth(),
+        logger=logging.getLogger("test.hongguo.custom.ok"),
+        host_ops=host_ops,
+    )
+    res_cok, err_cok = await e_custom_ok.resolve_output_download_dir()
+    assert err_cok is None
+    assert res_cok == lib_movie
+    await e_custom_ok.stop()

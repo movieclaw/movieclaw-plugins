@@ -9,6 +9,18 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 _DEVICE_ID_RE = re.compile(r"^\d{10,20}$")
 
+DOWNLOAD_TARGET_APP_PICKER = "跟随插件页动态目录选择（可任选全部媒体库）"
+DOWNLOAD_TARGET_AUTO_TV = "自动匹配短剧媒体库（红果 / 短剧 / 漫剧）"
+DOWNLOAD_TARGET_PLUGIN_DIR = "插件私有目录（downloads/）"
+DOWNLOAD_TARGET_CUSTOM = "使用下方手动填写的绝对路径"
+
+DownloadTargetMode = Literal[
+    "跟随插件页动态目录选择（可任选全部媒体库）",
+    "自动匹配短剧媒体库（红果 / 短剧 / 漫剧）",
+    "插件私有目录（downloads/）",
+    "使用下方手动填写的绝对路径",
+]
+
 
 class Settings(BaseModel):
     model_config = ConfigDict(hide_input_in_errors=True)
@@ -35,13 +47,24 @@ class Settings(BaseModel):
         title="批量下载并发集数",
         description="同时下载并解密的分集数量（1～8）。解密较占 CPU，建议保持 2 左右以免影响在线播放。",
     )
+    download_target: DownloadTargetMode = Field(
+        default=DOWNLOAD_TARGET_APP_PICKER,
+        title="下载保存位置",
+        description=(
+            "控制下载剧集的落盘位置（宿主静态设置表单不支持动态查询媒体库列表）："
+            "「自动匹配短剧媒体库」自动写入名称含红果/短剧/漫剧的可写剧集库（免填路径）；"
+            "「跟随插件页动态目录选择」可在插件目录设置页（/apps/hongguo-web/settings.html）或下载弹层中从全部已授权媒体库下拉任选；"
+            "「插件私有目录」保存到插件 downloads/；"
+            "「使用下方手动填写的绝对路径」严格按下方路径落盘。"
+        ),
+    )
     download_dir: str = Field(
         default="",
-        title="自定义下载目录（推荐在插件页面下拉选择）",
+        title="手动指定下载目录（绝对路径，可选）",
         description=(
-            "留空时保存到插件私有目录 downloads/ 下；推荐直接在「红果短剧」页面下载卡片里通过下拉列表选择"
-            "可用的媒体库目录（保存即生效、无需手填）。若在此手填绝对路径，隔离模式下需该目录已登记为"
-            " MovieClaw 媒体库根目录或导入目录（并批准 library/staging 读写权限）；不可用时会明确报错，不会静默落回插件目录。"
+            "仅当上方选择「使用下方手动填写的绝对路径」，或「跟随插件页动态目录选择」且尚未在插件页切换目录时生效。"
+            "隔离模式下需该目录已登记为 MovieClaw 媒体库根目录或导入目录（并批准 library/staging 读写权限）；"
+            "不可用时会明确报错，绝不静默落回插件目录。"
         ),
     )
     generate_media_metadata: bool = Field(

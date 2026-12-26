@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>下载目录设置 · 红果短剧</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="styles.css">
+<style>
+  body {
+    min-height: 100vh;
+    padding: clamp(16px, 3vw, 32px);
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+  }
+  .settings-shell {
+    width: min(680px, 100%);
+    background: var(--bg-elev);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: clamp(18px, 3vw, 28px);
+    box-shadow: var(--shadow);
+    backdrop-filter: blur(22px) saturate(140%);
+    -webkit-backdrop-filter: blur(22px) saturate(140%);
+  }
+  .settings-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+  .settings-head h1 {
+    margin: 0;
+    font-size: var(--text-title-lg);
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+  .settings-sub {
+    margin: 4px 0 0;
+    font-size: var(--text-sub);
+    color: var(--fg-dim);
+  }
+  .settings-section {
+    padding: 16px;
+    border-radius: var(--radius-md);
+    background: var(--surface-inset);
+    border: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .settings-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 14px;
+    font-size: var(--text-sub);
+    color: var(--fg-dim);
+  }
+  .settings-meta code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--fg);
+    background: var(--glass-fill);
+    padding: 2px 7px;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    word-break: break-all;
+  }
+  .settings-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 6px;
+    flex-wrap: wrap;
+  }
+  .settings-status {
+    font-size: var(--text-sub);
+    color: var(--fg-dim);
+  }
+  .settings-status.ok { color: var(--ok); }
+  .settings-status.err { color: var(--err); }
+  .back-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 13px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--glass-fill);
+    color: var(--fg);
+    font-size: var(--text-ui);
+    text-decoration: none;
+    transition: background 0.16s ease, border-color 0.16s ease;
+  }
+  .back-link:hover {
+    background: var(--glass-hover);
+    border-color: var(--line-strong);
+  }
+  .settings-tip {
+    margin: 14px 0 0;
+    font-size: var(--text-sub);
+    color: var(--fg-mute);
+    line-height: 1.6;
+  }
+</style>
+</head>
+<body>
+  <main class="settings-shell">
+    <div class="settings-head">
+      <div>
+        <h1>红果短剧 · 下载保存目录</h1>
+        <p class="settings-sub">从当前已授权可写的 MovieClaw 媒体库与插件目录中下拉选择，保存后立即生效。</p>
+      </div>
+      <a class="back-link" href="./">返回红果短剧</a>
+    </div>
+
+    <section class="settings-section">
+      <label class="dl-dir-label" for="dirSelect">选择下载保存目录</label>
+      <select id="dirSelect" class="dl-dir-select" aria-label="选择下载保存目录">
+        <option value="">正在读取可用媒体库目录…</option>
+      </select>
+      <p id="dirErr" class="dl-dir-err" hidden></p>
+
+      <div class="settings-meta">
+        <span>宿主策略：<code id="modeText">读取中…</code></span>
+        <span>当前生效路径：<code id="effectivePath">—</code></span>
+      </div>
+
+      <div class="settings-actions">
+        <span id="statusText" class="settings-status"></span>
+        <div class="row-inline">
+          <button id="refreshBtn" class="btn" type="button">刷新列表</button>
+          <button id="saveBtn" class="btn primary" type="button">保存目录</button>
+        </div>
+      </div>
+    </section>
+
+    <p class="settings-tip">
+      提示：如需新增目标目录，请先在 MovieClaw「设置 → 媒体库」中添加对应目录，并在插件详情页确认已授予媒体库读写权限；随后点击「刷新列表」即可在上方下拉框中选中。
+    </p>
+  </main>
+
+<script>
+(() => {
+  const API_BASE = '/api/v1/plugins/hongguo-web';
+  const sel = document.getElementById('dirSelect');
+  const errEl = document.getElementById('dirErr');
+  const modeEl = document.getElementById('modeText');
+  const effEl = document.getElementById('effectivePath');
+  const statusEl = document.getElementById('statusText');
+  const refreshBtn = document.getElementById('refreshBtn');
+  const saveBtn = document.getElementById('saveBtn');
+
+  // 同步宿主主题（深色 / 浅色）
+  const syncTheme = () => {
+    const cs = getComputedStyle(document.documentElement).colorScheme || '';
+    if (cs.includes('light') && !cs.includes('dark')) {
+      document.documentElement.setAttribute('data-theme', 'light');
+    } else {
+      document.documentElement.removeAttribute('data-theme');
+    }
+  };
+  syncTheme();
+  window.addEventListener('message', (ev) => {
+    const d = ev && ev.data;
+    if (d && (d.type === 'mc-theme' || d.theme)) syncTheme();
+  });
+
+  function setStatus(msg, cls = '') {
+    statusEl.textContent = msg;
+    statusEl.className = 'settings-status' + (cls ? ' ' + cls : '');
+  }
+
+  function renderData(data) {
+    const options = Array.isArray(data.options) ? data.options : [];
+    sel.innerHTML = '';
+    if (!options.length) {
+      const opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = '插件私有目录（默认）';
+      sel.appendChild(opt);
+    } else {
+      for (const item of options) {
+        const opt = document.createElement('option');
+        opt.value = item.path || '';
+        const suffix = item.resolved_path ? ` — ${item.resolved_path}` : '';
+        opt.textContent = `${item.label || item.path || '插件私有目录'}${suffix}`;
+        if (item.writable === false) opt.disabled = true;
+        sel.appendChild(opt);
+      }
+    }
+    const cur = typeof data.current === 'string' ? data.current : '';
+    if ([...sel.options].some((o) => o.value === cur)) {
+      sel.value = cur;
+    }
+    modeEl.textContent = data.download_target || '跟随插件页动态目录选择';
+    effEl.textContent = data.effective_path || '（未就绪）';
+    if (data.error) {
+      errEl.textContent = data.error;
+      errEl.hidden = false;
+    } else {
+      errEl.textContent = '';
+      errEl.hidden = true;
+    }
+  }
+
+  async function loadDirs() {
+    setStatus('加载中…');
+    sel.disabled = true;
+    try {
+      const resp = await fetch(`${API_BASE}/download/dirs`, { credentials: 'include' });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+      renderData(data);
+      setStatus(`已加载 ${Array.isArray(data.options) ? data.options.length : 0} 个可选目录`);
+    } catch (e) {
+      errEl.textContent = `读取目录列表失败：${e.message || e}`;
+      errEl.hidden = false;
+      setStatus('读取失败', 'err');
+    } finally {
+      sel.disabled = false;
+    }
+  }
+
+  async function saveDir() {
+    saveBtn.disabled = true;
+    sel.disabled = true;
+    setStatus('正在校验并保存…');
+    try {
+      const resp = await fetch(`${API_BASE}/download/dir`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: sel.value }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+      renderData(data);
+      setStatus(`已保存：${data.effective_path}`, 'ok');
+    } catch (e) {
+      errEl.textContent = e.message || String(e);
+      errEl.hidden = false;
+      setStatus('保存失败', 'err');
+    } finally {
+      saveBtn.disabled = false;
+      sel.disabled = false;
+    }
+  }
+
+  refreshBtn.addEventListener('click', loadDirs);
+  saveBtn.addEventListener('click', saveDir);
+  loadDirs();
+})();
+</script>
+</body>
+</html>
