@@ -85,6 +85,11 @@ class DownloadDirBody(BaseModel):
     path: str = ""
 
 
+class RepairMetadataBody(BaseModel):
+    series_id: str
+    show_dir: str | None = None
+
+
 class TranscodeStartBody(BaseModel):
     vid: str
 
@@ -745,6 +750,26 @@ def build_routers(
     async def admin_clear_cache() -> dict[str, Any]:
         result = engine.clear_cache()
         return {"ok": True, **result}
+
+    @admin.post(
+        "/admin/repair-metadata",
+        operation_id=f"plugins.{PLUGIN_ID}.admin-repair-metadata",
+        summary="原地重生成指定已下载剧集的海报、tvshow.nfo 与分集 NFO",
+    )
+    async def admin_repair_metadata(body: RepairMetadataBody) -> dict[str, Any]:
+        try:
+            await engine.ensure_ready()
+        except EngineUnavailableError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        try:
+            return await engine.repair_show_metadata(
+                body.series_id,
+                show_dir_name=body.show_dir,
+            )
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     return member, admin
 

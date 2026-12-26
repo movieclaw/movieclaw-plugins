@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.6 - 2026-12-27
+
+- 修复无 TMDB 收录的短剧在 MovieClaw 剧集库中标题被污染（如显示「剧名 - 第99集」）且海报墙回落为 16:9 视频截帧的问题：
+  - 分集 `.nfo` 改用 `<localtitle>剧名</localtitle>`（不再写入带集号的 `<title>`），避免 MovieClaw 本地识别链 `read_local_sidecar` 将单集标题误读为整部剧名，同时不覆盖 TMDB 分集标题。
+  - 下载整理首集时在 `Season NN/` 目录同步生成 `<剧名> - SxxE01-poster.jpg` sidecar，使 MovieClaw `thumbs.py` 为无 TMDB 身份的本地/临时剧集直接渲染竖版真实海报（2:3）而非 16:9 视频抓帧。
+- 新增管理员接口 `POST /admin/repair-metadata`，支持按 `series_id` 原地重生成指定已下载剧集的海报、`tvshow.nfo`、首集海报 sidecar 与全部分集 `.nfo`，不改视频文件也不影响其他剧集。
+
 ## 0.2.5 - 2026-12-27
 
 - 修复后台下载进行中若用户在 MovieClaw 重建/修改媒体库导致目标目录出现短暂失权空窗时，`sync_download_task` 沿用失效缓存而使后续分集持续整理失败的问题：新增自动重新探测与权限自愈恢复，权限恢复后暂存分集会自动补齐整理到 `剧名 (年份)/Season NN/` 目录结构中，不丢集、不平铺。

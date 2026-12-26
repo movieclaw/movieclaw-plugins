@@ -370,17 +370,19 @@ def render_tvshow_nfo(meta: SeriesMetadata, *, poster_filename: str | None = Non
 def render_episode_nfo(meta: SeriesMetadata, episode_index: int) -> str:
     """生成 Kodi / MovieClaw 兼容的分集 <episodedetails> NFO。
 
-    说明：MovieClaw 扫描无 TMDB 身份的本地/临时剧集时，会通过 read_local_sidecar 读取
-    分集 .nfo 的 title/year/aired/plot/genre/studio/actor 来初始化条目展示字段，
-    因此 title 采用「剧名 - 第N集」并在分集 NFO 中补齐剧集公共元数据，保证无论在
-    TMDB 匹配还是本地兜底扫描下都能正确展示剧名与完整信息。
+    关键兼容点（对齐 MovieClaw local_identity.py / nfo.py / nfo_absorb.py）：
+    - MovieClaw 扫描无 TMDB 身份的本地/临时剧集时，会通过 ``read_local_sidecar`` 读取
+      分集 .nfo 的 ``<title>`` → ``<name>`` → ``<localtitle>`` 作为**整部剧**的标题；
+      若在此写 ``<title>剧名 - 第99集</title>``，会把整部剧名污染成某一集的集名！
+    - 同时 ``read_episode_metadata``（分集列表标题）只读 ``<title>``。
+    - 因此分集 NFO 用 ``<localtitle>剧名</localtitle>``（不写带集号的 ``<title>``），
+      保证：
+      1) 无 TMDB 身份的本地/临时剧集始终得到干净的剧名（绝不带「- 第N集」）；
+      2) 分集列表按季集号清晰展示「第 1 集 / 第 2 集 …」，也不覆盖 TMDB 分集标题；
+      3) 剧集简介、年份、分类、演职员等完整元数据一并保留，供本地扫描与刮削吸收。
     """
     ep = meta.episodes.get(episode_index)
     ep_sub = ep.title.strip() if ep and ep.title else ""
-    if ep_sub and ep_sub != meta.show_title and ep_sub != meta.raw_title:
-        ep_title = f"{meta.show_title} - 第{episode_index}集 {ep_sub}"
-    else:
-        ep_title = f"{meta.show_title} - 第{episode_index}集"
 
     aired = (ep.aired if ep and ep.aired else None) or meta.premiered
     runtime_min = max(1, round(ep.duration_seconds / 60)) if ep and ep.duration_seconds > 0 else None
@@ -388,11 +390,13 @@ def render_episode_nfo(meta: SeriesMetadata, episode_index: int) -> str:
     lines = [
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
         "<episodedetails>",
-        f"  <title>{escape(ep_title)}</title>",
+        f"  <localtitle>{escape(meta.show_title)}</localtitle>",
         f"  <showtitle>{escape(meta.show_title)}</showtitle>",
         f"  <season>{meta.season}</season>",
         f"  <episode>{episode_index}</episode>",
     ]
+    if ep_sub and ep_sub != meta.show_title and ep_sub != meta.raw_title:
+        lines.append(f"  <outline>{escape(ep_sub)}</outline>")
     if meta.year is not None:
         lines.append(f"  <year>{meta.year}</year>")
     if aired:

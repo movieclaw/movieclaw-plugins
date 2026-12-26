@@ -59,6 +59,10 @@ class FakeFiles:
         p.parent.mkdir(parents=True, exist_ok=True)
         return p.open(mode)
 
+    async def listdir(self, path: str) -> list[str]:
+        p = Path(path)
+        return sorted(entry.name for entry in p.iterdir()) if p.is_dir() else []
+
 
 class FakeHealth:
     async def ok(self, key: str, message: str = "") -> None:
@@ -180,7 +184,10 @@ def test_metadata_collector_merges_and_builds_nfo() -> None:
     ep1_nfo = render_episode_nfo(meta, 1)
     ep1_root = ET.fromstring(ep1_nfo)
     assert ep1_root.tag == "episodedetails"
-    assert ep1_root.findtext("title") == "万妖图录传 - 第1集 初入妖界"
+    assert ep1_root.find("title") is None
+    assert ep1_root.findtext("localtitle") == "万妖图录传"
+    assert ep1_root.findtext("showtitle") == "万妖图录传"
+    assert ep1_root.findtext("outline") == "初入妖界"
     assert ep1_root.findtext("season") == "1"
     assert ep1_root.findtext("episode") == "1"
     assert ep1_root.findtext("aired") == "2026-03-25"
@@ -188,7 +195,8 @@ def test_metadata_collector_merges_and_builds_nfo() -> None:
 
     ep2_nfo = render_episode_nfo(meta, 2)
     ep2_root = ET.fromstring(ep2_nfo)
-    assert ep2_root.findtext("title") == "万妖图录传 - 第2集"
+    assert ep2_root.find("title") is None
+    assert ep2_root.findtext("localtitle") == "万妖图录传"
 
 
 def test_generated_layout_compatible_with_movieclaw_scanner(tmp_path: Path) -> None:
@@ -220,6 +228,8 @@ def test_generated_layout_compatible_with_movieclaw_scanner(tmp_path: Path) -> N
     ep2_mp4.write_bytes(b"mp4-2")
     ep1_nfo = ep1_mp4.with_suffix(".nfo")
     ep2_nfo = ep2_mp4.with_suffix(".nfo")
+    ep1_poster = season_dir / f"{meta.episode_stem(1)}-poster.jpg"
+    ep1_poster.write_bytes(FAKE_JPEG_BYTES)
     ep1_nfo.write_text(render_episode_nfo(meta, 1), encoding="utf-8")
     ep2_nfo.write_text(render_episode_nfo(meta, 2), encoding="utf-8")
 
@@ -236,12 +246,17 @@ def test_generated_layout_compatible_with_movieclaw_scanner(tmp_path: Path) -> N
 
     parsed_ep1 = read_episode_metadata(ep1_nfo)
     assert parsed_ep1 is not None
+    assert parsed_ep1.title is None
     assert parsed_ep1.season == 1
     assert parsed_ep1.episode == 1
     assert parsed_ep1.aired == "2026-03-25"
 
+    # 详情页（media_kind="tv"）取剧根目录 poster.jpg
     found_poster = find_artwork(show_dir, "poster", [ep1_mp4, ep2_mp4], media_kind="tv")
     assert found_poster == poster_path
+    # 海报墙本地缩略图（thumbs.py: find_artwork(video.parent, "poster", [video])）命中首集 -poster.jpg
+    found_thumb_poster = find_artwork(season_dir, "poster", [ep1_mp4])
+    assert found_thumb_poster == ep1_poster
 
     local_id1 = build_local_identity(
         library_id=10,
@@ -260,7 +275,10 @@ def test_generated_layout_compatible_with_movieclaw_scanner(tmp_path: Path) -> N
         scraped=True,
     )
     assert local_id1.external_id == local_id2.external_id
-    assert "万妖图录传" in local_id1.title
+    # 绝不带「- 第N集」污染整部剧标题
+    assert local_id1.title == "万妖图录传"
+    assert local_id2.title == "万妖图录传"
+    assert local_id1.from_nfo is True
     assert local_id1.year == 2026
     assert "奇幻脑洞" in local_id1.genres
 
@@ -375,6 +393,7 @@ async def test_sync_download_task_generates_tv_layout_poster_and_nfo(
     assert (season_dir / "万妖图录传 - S01E02.mp4").read_bytes() == b"video-ep-2"
     assert (season_dir / "万妖图录传 - S01E01.nfo").is_file()
     assert (season_dir / "万妖图录传 - S01E02.nfo").is_file()
+    assert (season_dir / "万妖图录传 - S01E01-poster.jpg").read_bytes() == FAKE_JPEG_BYTES
     # 确认没有把半成品或原始第N集留在最终库目录
     assert not list(out_root.rglob("第*集.mp4"))
     assert not list(out_root.rglob("*.part"))
@@ -559,10 +578,64 @@ async def test_router_download_start_captures_metadata_and_background_watcher(
 
     assert polls >= 1
     show_dir = Path(files.path("plugin", "downloads", "万妖图录传 (2026)"))
+    season_dir = show_dir / "Season 01"
     assert (show_dir / "poster.png").read_bytes() == FAKE_PNG_BYTES
     assert (show_dir / "tvshow.nfo").is_file()
-    assert (show_dir / "Season 01" / "万妖图录传 - S01E01.mp4").read_bytes() == b"bg-video-1"
-    assert (show_dir / "Season 01" / "万妖图录传 - S01E01.nfo").is_file()
+    assert (season_dir / "万妖图录传 - S01E01.mp4").read_bytes() == b"bg-video-1"
+    assert (season_dir / "万妖图录传 - S01E01.nfo").is_file()
+    assert (season_dir / "万妖图录传 - S01E01-poster.png").read_bytes() == FAKE_PNG_BYTES
+
+    engine._proc = None
+    await engine.stop()
+
+
+@pytest.mark.asyncio
+async def test_repair_show_metadata_rewrites_existing_nfos_and_first_episode_poster(
+    tmp_path: Path,
+) -> None:
+    """验证 POST /admin/repair-metadata 原地修复已有剧集目录的旧版 NFO 与首集海报，不碰视频与其他剧。"""
+    engine, files = _make_mock_engine(
+        tmp_path,
+        settings=Settings(generate_media_metadata=True),
+        isolated=True,
+        img_bytes=FAKE_JPEG_BYTES,
+    )
+    out_root = Path(files.path("plugin", "downloads"))
+    show_dir = out_root / "万妖图录传 (2026)"
+    season_dir = show_dir / "Season 01"
+    season_dir.mkdir(parents=True)
+    # 模拟旧版污染的分集 NFO（含「- 第1集」的 <title>）且缺少首集 -poster.jpg
+    (season_dir / "万妖图录传 - S01E01.mp4").write_bytes(b"orig-mp4-1")
+    (season_dir / "万妖图录传 - S01E02.mp4").write_bytes(b"orig-mp4-2")
+    (season_dir / "万妖图录传 - S01E01.nfo").write_text(
+        "<episodedetails><title>万妖图录传 - 第1集</title></episodedetails>", encoding="utf-8"
+    )
+    # 另一部剧，确保不受任何影响
+    other_nfo = out_root / "其他剧 (2025)" / "tvshow.nfo"
+    other_nfo.parent.mkdir(parents=True)
+    other_nfo.write_text("<tvshow><title>其他剧</title></tvshow>", encoding="utf-8")
+
+    app = FastAPI()
+    member, admin = build_routers(engine, engine.settings)
+    app.include_router(member)
+    app.include_router(admin)
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test", trust_env=False) as client:
+        resp = await client.post("/admin/repair-metadata", json={"series_id": "7621200213801176126"})
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["ok"] is True
+        assert body["mp4_count"] == 2
+        assert body["rewritten_episode_nfos"] == 2
+        assert body["first_episode_poster"] == "万妖图录传 - S01E01-poster.jpg"
+
+    assert (season_dir / "万妖图录传 - S01E01.mp4").read_bytes() == b"orig-mp4-1"
+    assert (season_dir / "万妖图录传 - S01E01-poster.jpg").read_bytes() == FAKE_JPEG_BYTES
+    ep1_root = ET.fromstring((season_dir / "万妖图录传 - S01E01.nfo").read_text("utf-8"))
+    assert ep1_root.find("title") is None
+    assert ep1_root.findtext("localtitle") == "万妖图录传"
+    assert other_nfo.read_text("utf-8") == "<tvshow><title>其他剧</title></tvshow>"
 
     engine._proc = None
     await engine.stop()

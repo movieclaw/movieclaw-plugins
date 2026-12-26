@@ -45,6 +45,7 @@ KEYSTORE_DATA_KEY = "engine_keystore"
 DOWNLOAD_DIR_DATA_KEY = "download_dir_override"
 _NODE_MAJOR_RE = re.compile(r"^v?(\d+)\.")
 _RAW_EP_FILE_RE = re.compile(r"^第(\d+)集\.mp4$")
+_ORGANIZED_EP_RE = re.compile(r"S(\d{2})E(\d+)\.mp4$", re.IGNORECASE)
 _MIN_NODE_MAJOR = 18
 
 _COMMON_NODE_CANDIDATES = (
@@ -190,6 +191,8 @@ class EngineManager:
         self._task_meta: dict[str, SeriesMetadata] = {}
         self._task_synced_eps: dict[str, set[int]] = {}
         self._task_poster_file: dict[str, str | None] = {}
+        self._task_poster_blob: dict[str, tuple[bytes, str] | None] = {}
+        self._task_ep_poster_written: set[str] = set()
         self._task_show_ready: set[str] = set()
         self._task_sync_locks: dict[str, asyncio.Lock] = {}
         self._download_watchers: dict[str, asyncio.Task[None]] = {}
@@ -1034,6 +1037,8 @@ class EngineManager:
             self._task_meta.pop(oldest, None)
             self._task_synced_eps.pop(oldest, None)
             self._task_poster_file.pop(oldest, None)
+            self._task_poster_blob.pop(oldest, None)
+            self._task_ep_poster_written.discard(oldest)
             self._task_show_ready.discard(oldest)
             self._task_sync_locks.pop(oldest, None)
 
@@ -1076,9 +1081,13 @@ class EngineManager:
             try:
                 await self._write_output_bytes((meta.show_dir_name, poster_filename), poster_bytes)
                 await self._write_output_bytes((meta.show_dir_name, season_poster), poster_bytes)
+                self._task_poster_blob[task_id] = (poster_bytes, ext)
             except Exception as exc:  # noqa: BLE001
                 self._logger.warning("写出剧集海报失败（%s）：%s", meta.show_title, exc)
                 poster_filename = None
+                self._task_poster_blob[task_id] = None
+        else:
+            self._task_poster_blob[task_id] = None
 
         nfo_xml = render_tvshow_nfo(meta, poster_filename=poster_filename).encode("utf-8")
         try:
@@ -1088,6 +1097,121 @@ class EngineManager:
         except Exception as exc:  # noqa: BLE001
             self._logger.warning("写出 tvshow.nfo 失败（%s）：%s", meta.show_title, exc)
         return poster_filename
+
+    async def _ensure_first_episode_poster_sidecar(
+        self, task_id: str, meta: SeriesMetadata, ep_idx: int
+    ) -> None:
+        """为首集（第 1 集或本任务最先同步的分集）在 Season 目录写入 <stem>-poster.<ext>。
+
+        原因：MovieClaw 对无 TMDB 身份的本地/临时剧集生成海报墙资产时（thumbs.py），
+        只按路径首文件在 Season 目录内查 `<stem>-poster.jpg`；补充该 sidecar 后，
+        海报墙也能直接渲染竖版真实海报而非 16:9 视频抓帧，同时不影响剧集详情页与分集剧照。
+        """
+        blob = self._task_poster_blob.get(task_id)
+        if blob is None:
+            return
+        if ep_idx != 1 and task_id in self._task_ep_poster_written:
+            return
+        poster_bytes, ext = blob
+        sidecar_rel = meta.episode_rel_parts(ep_idx, f"-poster{ext}")
+        with contextlib.suppress(Exception):
+            await self._write_output_bytes(sidecar_rel, poster_bytes)
+            self._task_ep_poster_written.add(task_id)
+
+    async def _list_output_dir(self, path: Path) -> list[str]:
+        if self._use_files_api_for_output():
+            assert self._files is not None
+            try:
+                return sorted(await self._files.listdir(str(path)))
+            except Exception:  # noqa: BLE001
+                return []
+        try:
+            return sorted(p.name for p in path.iterdir())
+        except OSError:
+            return []
+
+    async def repair_show_metadata(
+        self,
+        series_id: str,
+        *,
+        show_dir_name: str | None = None,
+    ) -> dict[str, Any]:
+        """原地重生成指定已下载剧集目录的海报、tvshow.nfo、首集海报 sidecar 与全部分集 .nfo。
+
+        仅操作目标剧集目录内已存在的标准分集视频对应的元数据文件，不改视频本体、不碰其他剧集。
+        """
+        out_root, err = await self.resolve_output_download_dir()
+        if err is not None or out_root is None:
+            raise ValueError(err or "下载目录不可用")
+
+        meta = await self.prepare_download_metadata(series_id)
+        target_show_dir_name = (show_dir_name or meta.show_dir_name).strip()
+        show_path = out_root / target_show_dir_name
+        show_entries = await self._list_output_dir(show_path)
+        if not show_entries:
+            raise FileNotFoundError(f"未找到剧集目录或目录为空：{show_path}")
+
+        poster_filename: str | None = None
+        poster = await self.fetch_poster_bytes(meta)
+        if poster is not None:
+            poster_bytes, ext = poster
+            poster_filename = f"poster{ext}"
+            await self._write_output_bytes((target_show_dir_name, poster_filename), poster_bytes)
+            await self._write_output_bytes(
+                (target_show_dir_name, f"season{meta.season:02d}-poster{ext}"), poster_bytes
+            )
+        else:
+            poster_bytes, ext = b"", ""
+
+        tvshow_xml = render_tvshow_nfo(meta, poster_filename=poster_filename).encode("utf-8")
+        await self._write_output_bytes((target_show_dir_name, "tvshow.nfo"), tvshow_xml)
+
+        season_dir_name = meta.season_dir_name
+        season_path = show_path / season_dir_name
+        season_entries = await self._list_output_dir(season_path)
+        mp4_files = [name for name in season_entries if name.lower().endswith(".mp4")]
+
+        rewritten_nfos = 0
+        first_poster_sidecar: str | None = None
+        ep_numbers: list[int] = []
+        for idx_pos, fname in enumerate(mp4_files):
+            m = _ORGANIZED_EP_RE.search(fname)
+            if not m:
+                continue
+            ep_idx = int(m.group(2))
+            ep_numbers.append(ep_idx)
+            stem = fname[:-4]
+            ep_nfo_xml = render_episode_nfo(meta, ep_idx).encode("utf-8")
+            await self._write_output_bytes(
+                (target_show_dir_name, season_dir_name, f"{stem}.nfo"),
+                ep_nfo_xml,
+            )
+            rewritten_nfos += 1
+            if idx_pos == 0 and poster is not None:
+                sidecar_name = f"{stem}-poster{ext}"
+                await self._write_output_bytes(
+                    (target_show_dir_name, season_dir_name, sidecar_name),
+                    poster_bytes,
+                )
+                first_poster_sidecar = sidecar_name
+
+        ep_numbers.sort()
+        return {
+            "ok": True,
+            "series_id": meta.series_id,
+            "show_title": meta.show_title,
+            "year": meta.year,
+            "show_dir": str(show_path),
+            "season_dir": str(season_path),
+            "poster": poster_filename,
+            "first_episode_poster": first_poster_sidecar,
+            "tvshow_nfo": "tvshow.nfo",
+            "mp4_count": len(mp4_files),
+            "rewritten_episode_nfos": rewritten_nfos,
+            "episode_min": ep_numbers[0] if ep_numbers else None,
+            "episode_max": ep_numbers[-1] if ep_numbers else None,
+            "show_dir_entries": await self._list_output_dir(show_path),
+        }
 
     async def _mirror_legacy_mp4s(self, task: dict[str, Any]) -> None:
         """关闭媒体库元数据时，把成品 mp4 同步落盘到目标下载目录（按剧名建子目录，绝不平铺）。"""
@@ -1191,6 +1315,7 @@ class EngineManager:
                             dst_video = await self._copy_output_file(src_entry, video_rel)
                             ep_nfo_bytes = render_episode_nfo(meta, ep_idx).encode("utf-8")
                             await self._write_output_bytes(nfo_rel, ep_nfo_bytes)
+                            await self._ensure_first_episode_poster_sidecar(task_id, meta, ep_idx)
                             synced.add(ep_idx)
                             # 清理暂存原始「第N集.mp4」，避免与整理后的 SxxEyy.mp4 重复入库
                             if src_entry.resolve() != dst_video.resolve():
