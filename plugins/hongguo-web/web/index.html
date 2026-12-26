@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="color-scheme" content="dark light">
+<link rel="manifest" href="manifest.webmanifest">
+<title>红果短剧</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo">红果短剧</span>
+    <span class="sub">短剧 · 漫剧</span>
+  </div>
+  <nav class="tabs" id="tabs" aria-label="浏览分类">
+    <button class="tab active" data-tab="home">推荐</button>
+    <button class="tab" data-tab="rank">榜单</button>
+    <button class="tab" data-tab="latest">最新</button>
+    <button class="tab" data-tab="browse">筛选</button>
+  </nav>
+  <div class="topbar-right">
+    <div class="search-box">
+      <svg class="search-lead-ic" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"
+           fill="none" stroke="currentColor" stroke-width="2"
+           stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="11" cy="11" r="7"/>
+        <path d="m20 20-3.5-3.5"/>
+      </svg>
+      <input id="search" type="search" placeholder="搜索剧名…" autocomplete="off">
+      <button id="searchBtn" class="search-btn" title="搜索（回车）" aria-label="搜索">
+        <svg class="ic-search" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"
+             fill="none" stroke="currentColor" stroke-width="2.2"
+             stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="7"/>
+          <path d="m20 20-3.5-3.5"/>
+        </svg><span class="tx-search">搜索</span>
+      </button>
+    </div>
+    <!-- 分享解析：粘贴红果 App 分享文案，识别后直接用播放器打开对应剧集 -->
+    <button id="shareBtn" class="icon-btn" title="分享解析 · 粘贴红果分享链接" aria-label="分享解析">
+      <svg class="ic-clip" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"
+           fill="none" stroke="currentColor" stroke-width="1.9"
+           stroke-linecap="round" stroke-linejoin="round">
+        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+      </svg>
+    </button>
+    <button id="histBtn" class="icon-btn" title="播放历史" aria-label="播放历史">
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"
+           fill="none" stroke="currentColor" stroke-width="1.9"
+           stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="9"/>
+        <path d="M12 7v5l3 2"/>
+      </svg>
+    </button>
+    <button id="favBtn" class="icon-btn" title="我的收藏" aria-label="我的收藏">
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"
+           fill="none" stroke="currentColor" stroke-width="1.9"
+           stroke-linecap="round" stroke-linejoin="round">
+        <path d="m12 3.5 2.6 5.27 5.82.85-4.21 4.1.99 5.8L12 16.77l-5.2 2.75.99-5.8-4.21-4.1 5.82-.85L12 3.5Z"/>
+      </svg>
+    </button>
+    <!-- 下载进度入口：常驻顶栏（避免出现/消失造成布局跳变），角标为进行中任务数 -->
+    <button id="dlBtn" class="icon-btn" title="下载进度" aria-label="下载进度">
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"
+           fill="none" stroke="currentColor" stroke-width="1.9"
+           stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 4v11"/>
+        <path d="m7.5 11.5 4.5 4.5 4.5-4.5"/>
+        <path d="M5 19h14"/>
+      </svg><span id="dlBadge" class="icon-badge" hidden>0</span>
+    </button>
+    <button id="themeBtn" class="icon-btn" title="切换明暗主题（默认跟随 MovieClaw）" aria-label="切换明暗主题">
+      <svg class="ic-theme-dark" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"
+           fill="none" stroke="currentColor" stroke-width="1.9"
+           stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="4"/>
+        <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+      </svg>
+      <svg class="ic-theme-light" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"
+           fill="none" stroke="currentColor" stroke-width="1.9"
+           stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 12.8A8.5 8.5 0 1 1 11.2 3a6.8 6.8 0 0 0 9.8 9.8Z"/>
+      </svg>
+    </button>
+    <button id="keyBtn" class="icon-btn" title="链路密钥" aria-label="链路密钥">
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"
+           fill="none" stroke="currentColor" stroke-width="1.9"
+           stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="7.5" cy="15.5" r="4"/>
+        <path d="m10.5 12.5 8.5-8.5"/>
+        <path d="m16 7 2 2"/>
+        <path d="m19 4 2 2"/>
+      </svg>
+    </button>
+  </div>
+</header>
+
+<main id="view" class="view"><div class="loading">加载中…</div></main>
+
+<footer class="statusbar">
+  <span id="status">就绪</span>
+  <span class="grow"></span>
+  <div class="api-info-group">
+    <span id="apiInfo" class="muted"></span>
+    <button id="apiEditBtn" class="mini-btn" type="button" title="修改 API 地址">修改</button>
+  </div>
+</footer>
+
+<!-- 播放器弹层 -->
+<div id="player" class="modal" hidden>
+  <div class="modal-card">
+    <div class="modal-head">
+      <div>
+        <div class="title-row">
+          <h3 id="pTitle">播放</h3>
+          <!-- 制作方按钮：与「简介」同样的悬浮气泡，内容取自 /episodes 的 meta.copyright -->
+          <button id="pMakerBtn" class="info-btn" aria-describedby="pMakerPop"
+                  title="查看制作方" hidden>制作方</button>
+          <!-- 简介按钮：hover/focus 时在下方浮出简介，避免常驻占位导致抖动 -->
+          <button id="pInfoBtn" class="info-btn" aria-describedby="pInfoPop"
+                  title="查看简介" hidden>简介</button>
+          <!-- 关联剧集按钮：位于简介与收藏之间，点击弹窗查找其他季 -->
+          <button id="pRelBtn" class="info-btn"
+                  title="查找该剧的其他季" hidden>关联剧集</button>
+          <!-- 收藏按钮：与简介/关联剧集按钮同排，点击切换收藏状态 -->
+          <button id="pFavBtn" class="info-btn fav-btn" title="收藏这部短剧" hidden>★ 收藏</button>
+        </div>
+      </div>
+      <!-- 按钮组：网页全屏在左，关闭在右 -->
+      <div class="head-btns">
+        <button id="pFull" class="icon-btn" title="网页全屏" aria-label="网页全屏" aria-pressed="false">
+          <svg class="ic-full" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+            <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"
+                  fill="none" stroke="currentColor" stroke-width="2"
+                  stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+        <button id="pClose" class="icon-btn" aria-label="关闭">✕</button>
+      </div>
+    </div>
+    <!-- 悬浮气泡：默认隐藏，hover / focus 对应按钮时由 JS 定位并显示 -->
+    <div id="pMakerPop" class="info-pop" role="tooltip" hidden></div>
+    <div id="pInfoPop" class="info-pop" role="tooltip" hidden></div>
+    <!-- 固定比例容器：视频加载前后尺寸保持一致，避免弹层高度跳动 -->
+    <div class="video-box">
+      <video id="video" controls playsinline preload="metadata"></video>
+      <!-- 加载/缓冲层 -->
+      <div id="pLoading" hidden><div class="spin"></div><div class="ltxt">加载中…</div></div>
+      <!-- 仿红果竖滑预览层 -->
+      <div id="fpSwipe"><img alt=""><div class="slabel"></div></div>
+      <!-- 片源不兼容层 -->
+      <div id="pUnsupported" class="unsupported" hidden>
+        <p class="u-title">当前剧集不支持浏览器播放</p>
+        <p id="pUnsupportedDesc" class="u-desc"></p>
+        <div class="u-actions">
+          <button id="pDlOneBtn" class="u-btn primary" type="button">下载本集</button>
+          <button id="pDlDismissBtn" class="u-btn" type="button">知道了</button>
+        </div>
+        <p id="pDlHint" class="u-hint" hidden></p>
+      </div>
+    </div>
+    <!-- APK 原生控制层 -->
+    <div id="fpChrome">
+      <div class="fp-top">
+        <button id="fpBack" class="fp-btn" type="button">‹</button>
+        <span id="fpEp">选集播放</span>
+      </div>
+      <button id="fpBig" class="fp-big" type="button" hidden>▶</button>
+      <div class="fp-bottom">
+        <div id="fpBar"><div id="fpBarBuf"></div><div id="fpBarFill"></div></div>
+        <div class="fp-row">
+          <button id="fpEpBtn" class="fp-btn" type="button">选集</button>
+          <span id="fpTime" class="fp-time">00:00 / 00:00</span>
+          <button id="fpAuto" class="fp-btn" type="button">连播</button>
+          <button id="fpSpeed" class="fp-btn" type="button">倍速</button>
+          <div id="fpSpeedPop" hidden>
+            <button data-rate="1" type="button">1.0x</button>
+            <button data-rate="1.25" type="button">1.25x</button>
+            <button data-rate="1.5" type="button">1.5x</button>
+            <button data-rate="2" type="button">2x</button>
+          </div>
+          <span class="fp-grow"></span>
+          <button id="fpRot" class="fp-btn" type="button" title="横屏播放" aria-label="切换横竖屏" hidden>
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="M4 9V4h5"/><path d="M20 15v5h-5"/><path d="M4 4l6 6"/><path d="M20 20l-6-6"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </div>
+    <div class="player-foot">
+      <div class="foot-left">
+        <button id="pEpBtn" class="ep-btn" title="点击选择集数" hidden>
+          <span id="pEpLabel">第 1 集</span><span class="ep-caret">▾</span>
+        </button>
+        <button id="pDlBtn" class="ep-btn" title="下载剧集到服务端" hidden>下载</button>
+      </div>
+      <div class="pStatus-wrap">
+        <p id="pStatus" class="muted"></p>
+        <button id="pRetryBtn" class="retry-btn" hidden>重试</button>
+      </div>
+      <button id="autoNextBtn" class="auto-next" title="播完自动播放下一集">连播 开</button>
+    </div>
+    <!-- 选集卡片 -->
+    <div id="pEpCard" class="ep-card" hidden>
+      <div class="ep-card-head">
+        <span id="pEpCount"></span>
+        <button id="pEpClose" class="ep-card-x" title="关闭">✕</button>
+      </div>
+      <div id="pEpGrid" class="ep-grid"></div>
+    </div>
+    <!-- 下载范围卡片 -->
+    <div id="dlModal" class="dl-card" hidden>
+      <div class="ep-card-head">
+        <span>下载剧集</span>
+        <button id="dlClose" class="ep-card-x" title="关闭">✕</button>
+      </div>
+      <p class="muted" id="dlHint"></p>
+      <div class="dl-dir-box">
+        <div class="row-inline" style="justify-content:space-between;width:100%;">
+          <label class="dl-dir-label" for="dlDirSelect">保存目录</label>
+          <a class="mini-btn" href="settings.html" title="打开服务器目录浏览器选择任意可写目录">浏览目录…</a>
+        </div>
+        <select id="dlDirSelect" class="dl-dir-select" aria-label="下载保存目录">
+          <option value="">加载可用目录…</option>
+        </select>
+        <p id="dlDirErr" class="dl-dir-err" hidden></p>
+      </div>
+      <div class="row dl-range">
+        <label>起始集 <input id="dlStart" type="number" min="1" step="1"></label>
+        <span class="muted">至</span>
+        <label>结束集 <input id="dlEnd" type="number" min="1" step="1"></label>
+      </div>
+      <div class="row dl-ops">
+        <button id="dlCancel" class="btn">取消</button>
+        <button id="dlGo" class="btn primary">开始下载</button>
+      </div>
+      <p class="muted dl-note">任务在服务端后台执行，发起后可点击顶栏下载图标查看进度。</p>
+    </div>
+    <!-- 关联剧集（其他季）卡片 -->
+    <div id="seasonCard" class="season-card" hidden>
+      <div class="ep-card-head">
+        <div class="row-inline">
+          <span>其他季</span>
+          <button id="seasonMore" class="season-more"
+                  title="不限制作方，查找该剧的其他季">查找更多</button>
+        </div>
+        <button id="seasonClose" class="ep-card-x" title="关闭">✕</button>
+      </div>
+      <div id="seasonList" class="season-list"></div>
+    </div>
+  </div>
+</div>
+
+<!-- 历史 / 收藏 弹层 -->
+<div id="libModal" class="modal" hidden>
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3 id="libTitle">播放历史</h3>
+      <div class="row-inline">
+        <button id="libClear" class="mini-btn danger" title="清空列表">清空</button>
+        <button id="libClose" class="icon-btn" aria-label="关闭">✕</button>
+      </div>
+    </div>
+    <p id="libHint" class="muted lib-hint"></p>
+    <div id="libList" class="lib-list"></div>
+  </div>
+</div>
+
+<!-- 下载进度弹层 -->
+<div id="dlProgModal" class="modal" hidden>
+  <div class="modal-card narrow">
+    <div class="modal-head">
+      <h3>下载进度</h3>
+      <button id="dlProgClose" class="icon-btn" aria-label="关闭">✕</button>
+    </div>
+    <div class="dl-dir-box dl-dir-box-prog">
+      <div class="row-inline" style="justify-content:space-between;width:100%;">
+        <label class="dl-dir-label" for="dlProgDirSelect">下载保存目录</label>
+        <a class="mini-btn" href="settings.html" title="打开服务器目录浏览器选择任意可写目录">浏览目录…</a>
+      </div>
+      <select id="dlProgDirSelect" class="dl-dir-select" aria-label="下载保存目录">
+        <option value="">加载可用目录…</option>
+      </select>
+      <p id="dlProgDirErr" class="dl-dir-err" hidden></p>
+    </div>
+    <p class="muted dl-prog-hint">下载在服务端后台进行，关闭本卡片不影响任务；切换目录立即生效，完成后自动按电视剧目录结构落盘（含海报与 NFO）。</p>
+    <div id="dlProgList" class="dl-prog-list"></div>
+    <div class="row dl-prog-ops">
+      <button id="dlProgClear" class="btn">清除已结束</button>
+      <button id="dlProgDone" class="btn primary">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 密钥弹层（独立模式备用） -->
+<div id="keyModal" class="modal" hidden>
+  <div class="modal-card narrow">
+    <div class="modal-head">
+      <h3>本地链路密钥</h3>
+      <button id="kClose" class="icon-btn" aria-label="关闭">✕</button>
+    </div>
+    <p class="muted">数据接口需要有效密钥。密钥保存在本机 localStorage，不会随请求发往第三方。</p>
+    <p id="keyState" class="key-state" data-state="loading" hidden>
+      <span class="key-spin" aria-hidden="true"></span>
+      <span id="keyStateText">获取中…</span>
+    </p>
+    <div class="row">
+      <input id="keyInput" type="text" placeholder="hg_…" readonly>
+      <button id="keyCopy" class="btn">复制</button>
+    </div>
+    <div class="row">
+      <input id="keyManual" type="text" placeholder="或粘贴已有密钥">
+      <button id="keySave" class="btn primary">保存</button>
+    </div>
+    <div class="row">
+      <button id="keyRetry" class="btn" hidden>重新获取</button>
+    </div>
+    <p id="keyMsg" class="muted"></p>
+  </div>
+</div>
+
+<!-- 分享解析弹层 -->
+<div id="shareModal" class="modal" hidden>
+  <div class="modal-card narrow">
+    <div class="modal-head">
+      <div>
+        <h3>分享解析</h3>
+        <p class="muted">粘贴「红果短剧 App」复制的分享消息，识别后自动播放对应剧集。</p>
+      </div>
+      <button id="shareClose" class="icon-btn" title="关闭" aria-label="关闭">✕</button>
+    </div>
+    <label class="share-label" for="shareText">分享文案 / 链接</label>
+    <textarea id="shareText" rows="4" spellcheck="false"
+      placeholder="可粘贴整段文案，也可只粘贴链接，例如：https://novelquickapp.com/s/…"></textarea>
+    <p class="muted share-hint">整段文案里的《剧名》会作为兜底提示；若分享时正看到第 N 集，播放器将从第 N 集开始。</p>
+    <p id="shareMsg" class="muted share-msg" role="status"></p>
+    <div class="row share-ops">
+      <button id="sharePaste" class="btn" type="button">从剪贴板粘贴</button>
+      <button id="shareGo" class="btn primary" type="button">解析并播放</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+<script src="native-player.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

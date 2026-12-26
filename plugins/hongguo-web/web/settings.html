@@ -1,0 +1,670 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>下载保存目录 · 红果短剧</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="styles.css">
+<style>
+  body {
+    min-height: 100vh;
+    padding: clamp(16px, 3vw, 28px);
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+  }
+  .picker-shell {
+    width: min(760px, 100%);
+    background: var(--bg-elev);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    backdrop-filter: blur(22px) saturate(140%);
+    -webkit-backdrop-filter: blur(22px) saturate(140%);
+    overflow: hidden;
+  }
+  .picker-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 20px 22px 16px;
+    border-bottom: 1px solid var(--line);
+    flex-wrap: wrap;
+  }
+  .picker-head h1 {
+    margin: 0;
+    font-size: var(--text-title-lg);
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+  .picker-sub {
+    margin: 4px 0 0;
+    font-size: var(--text-sub);
+    color: var(--fg-dim);
+  }
+  .head-links {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .pill-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 13px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--glass-fill);
+    color: var(--fg);
+    font-size: var(--text-sub);
+    text-decoration: none;
+    cursor: pointer;
+    transition: background 0.16s ease, border-color 0.16s ease;
+  }
+  .pill-link:hover {
+    background: var(--glass-hover);
+    border-color: var(--line-strong);
+  }
+  .picker-body {
+    padding: 16px 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .current-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 11px 14px;
+    border-radius: var(--radius-md);
+    background: var(--surface-inset);
+    border: 1px solid var(--line);
+    flex-wrap: wrap;
+  }
+  .current-info {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 1;
+    flex-wrap: wrap;
+    font-size: var(--text-sub);
+    color: var(--fg-dim);
+  }
+  .current-info code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--fg);
+    background: var(--glass-fill);
+    padding: 2px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    word-break: break-all;
+  }
+  .shortcuts-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .shortcuts-label {
+    font-size: var(--text-caption);
+    color: var(--fg-mute);
+  }
+  .shortcuts-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    max-height: 92px;
+    overflow-y: auto;
+  }
+  .shortcut-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--glass-fill);
+    color: var(--fg);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: var(--text-caption);
+    cursor: pointer;
+    transition: background 0.14s ease, border-color 0.14s ease;
+  }
+  .shortcut-chip:hover {
+    background: var(--glass-hover);
+    border-color: var(--line-strong);
+  }
+  .shortcut-chip.active {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .crumb-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .crumb-box {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex: 1;
+    min-width: 0;
+    overflow-x: auto;
+    padding: 6px 10px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-inset);
+    border: 1px solid var(--line);
+    scrollbar-width: none;
+  }
+  .crumb-box::-webkit-scrollbar { display: none; }
+  .crumb-btn {
+    flex-shrink: 0;
+    border: 0;
+    background: transparent;
+    color: var(--fg-dim);
+    padding: 3px 6px;
+    border-radius: 6px;
+    font-size: var(--text-ui);
+    cursor: pointer;
+  }
+  .crumb-btn:hover {
+    background: var(--glass-hover);
+    color: var(--fg);
+  }
+  .crumb-btn.current {
+    color: var(--fg);
+    font-weight: 600;
+  }
+  .crumb-sep {
+    color: var(--fg-mute);
+    font-size: var(--text-caption);
+    flex-shrink: 0;
+    user-select: none;
+  }
+  .path-edit {
+    flex: 1;
+    min-width: 0;
+    padding: 8px 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--accent);
+    background: var(--surface-inset);
+    color: var(--fg);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: var(--text-ui);
+    outline: none;
+  }
+  .tool-btn {
+    width: 34px;
+    height: 34px;
+    flex-shrink: 0;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--line);
+    background: var(--glass-fill);
+    color: var(--fg-dim);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .tool-btn:hover {
+    background: var(--glass-hover);
+    color: var(--fg);
+    border-color: var(--line-strong);
+  }
+  .dir-list {
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--surface-inset);
+    height: 300px;
+    overflow-y: auto;
+    padding: 6px;
+  }
+  .dir-row {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 11px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--fg);
+    font-size: var(--text-ui);
+    text-align: left;
+    cursor: pointer;
+    transition: background 0.12s ease;
+  }
+  .dir-row:hover { background: var(--glass-hover); }
+  .dir-row .dir-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .dir-row .dir-chev {
+    color: var(--fg-mute);
+    flex-shrink: 0;
+  }
+  .dir-empty {
+    padding: 40px 16px;
+    text-align: center;
+    font-size: var(--text-sub);
+    color: var(--fg-mute);
+  }
+  .probe-banner {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 12px;
+    border-radius: var(--radius-sm);
+    font-size: var(--text-sub);
+    line-height: 1.5;
+    border: 1px solid var(--line);
+    background: var(--glass-fill);
+    color: var(--fg-dim);
+  }
+  .probe-banner.ok {
+    border-color: color-mix(in srgb, var(--ok) 35%, transparent);
+    background: color-mix(in srgb, var(--ok) 10%, transparent);
+    color: var(--ok);
+  }
+  .probe-banner.warn {
+    border-color: color-mix(in srgb, var(--warn) 38%, transparent);
+    background: color-mix(in srgb, var(--warn) 10%, transparent);
+    color: var(--warn);
+  }
+  .probe-banner.err {
+    border-color: color-mix(in srgb, var(--err) 40%, transparent);
+    background: color-mix(in srgb, var(--err) 10%, transparent);
+    color: var(--err);
+  }
+  .picker-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 14px 22px;
+    border-top: 1px solid var(--line);
+    background: var(--surface-inset);
+    flex-wrap: wrap;
+  }
+  .foot-path {
+    min-width: 0;
+    flex: 1;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: var(--text-sub);
+    color: var(--fg-dim);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .foot-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .save-msg {
+    font-size: var(--text-sub);
+    color: var(--fg-dim);
+  }
+  .save-msg.ok { color: var(--ok); }
+  .save-msg.err { color: var(--err); }
+</style>
+</head>
+<body>
+  <main class="picker-shell">
+    <header class="picker-head">
+      <div>
+        <h1>选择下载保存目录</h1>
+        <p class="picker-sub">直接浏览并选择服务器上的目录作为红果短剧下载位置；保存后立即生效并同步到插件设置。</p>
+      </div>
+      <div class="head-links">
+        <a class="pill-link" href="/settings/plugins/hongguo-web" target="_top">插件设置</a>
+        <a class="pill-link" href="./">返回红果短剧</a>
+      </div>
+    </header>
+
+    <div class="picker-body">
+      <div class="current-bar">
+        <div class="current-info">
+          <span>当前保存目录：</span>
+          <code id="savedPath">读取中…</code>
+        </div>
+        <button id="useDefaultBtn" class="pill-link" type="button">使用插件默认目录</button>
+      </div>
+
+      <div id="shortcutsWrap" class="shortcuts-wrap" hidden>
+        <span class="shortcuts-label">已授权可写目录（点击直达）</span>
+        <div id="shortcutsList" class="shortcuts-list"></div>
+      </div>
+
+      <div class="crumb-row">
+        <div id="crumbBox" class="crumb-box" aria-label="目录路径"></div>
+        <input id="pathInput" class="path-edit" type="text" placeholder="/media/..." spellcheck="false" hidden>
+        <button id="editPathBtn" class="tool-btn" type="button" title="手动输入路径跳转" aria-label="手动输入路径跳转">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/>
+          </svg>
+        </button>
+        <button id="refreshBtn" class="tool-btn" type="button" title="刷新当前目录" aria-label="刷新当前目录">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>
+          </svg>
+        </button>
+      </div>
+
+      <div id="dirList" class="dir-list" role="listbox" aria-label="子目录列表">
+        <div class="dir-empty">正在读取服务器目录…</div>
+      </div>
+
+      <div id="probeBanner" class="probe-banner" hidden></div>
+      <div id="noticeBanner" class="probe-banner warn" hidden></div>
+    </div>
+
+    <footer class="picker-foot">
+      <span id="footPath" class="foot-path" title="">—</span>
+      <div class="foot-actions">
+        <span id="saveMsg" class="save-msg"></span>
+        <button id="selectBtn" class="btn primary" type="button" disabled>选择此目录并保存</button>
+      </div>
+    </footer>
+  </main>
+
+<script>
+(() => {
+  const PLUGIN_API = '/api/v1/plugins/hongguo-web';
+  const FS_BROWSE = '/api/v1/fs/browse';
+  const HOST_SETTINGS = '/api/v1/app/plugins/hongguo-web/settings';
+
+  const savedPathEl = document.getElementById('savedPath');
+  const useDefaultBtn = document.getElementById('useDefaultBtn');
+  const shortcutsWrap = document.getElementById('shortcutsWrap');
+  const shortcutsList = document.getElementById('shortcutsList');
+  const crumbBox = document.getElementById('crumbBox');
+  const pathInput = document.getElementById('pathInput');
+  const editPathBtn = document.getElementById('editPathBtn');
+  const refreshBtn = document.getElementById('refreshBtn');
+  const dirList = document.getElementById('dirList');
+  const probeBanner = document.getElementById('probeBanner');
+  const noticeBanner = document.getElementById('noticeBanner');
+  const footPath = document.getElementById('footPath');
+  const saveMsg = document.getElementById('saveMsg');
+  const selectBtn = document.getElementById('selectBtn');
+
+  let currentBrowsePath = '/';
+  let currentWritable = false;
+  let editing = false;
+  let dirState = null;
+
+  // 同步宿主明暗主题
+  const syncTheme = () => {
+    const cs = getComputedStyle(document.documentElement).colorScheme || '';
+    if (cs.includes('light') && !cs.includes('dark')) {
+      document.documentElement.setAttribute('data-theme', 'light');
+    } else {
+      document.documentElement.removeAttribute('data-theme');
+    }
+  };
+  syncTheme();
+  window.addEventListener('message', (ev) => {
+    const d = ev && ev.data;
+    if (d && (d.type === 'mc-theme' || d.theme)) syncTheme();
+  });
+
+  function setSaveMsg(msg, cls = '') {
+    saveMsg.textContent = msg;
+    saveMsg.className = 'save-msg' + (cls ? ' ' + cls : '');
+  }
+
+  function setProbe(kind, msg) {
+    if (!msg) {
+      probeBanner.hidden = true;
+      return;
+    }
+    probeBanner.className = 'probe-banner ' + kind;
+    probeBanner.textContent = msg;
+    probeBanner.hidden = false;
+  }
+
+  function renderShortcuts() {
+    const opts = (dirState && Array.isArray(dirState.options)) ? dirState.options : [];
+    const customDirs = opts.filter((o) => o && o.path && o.writable !== false);
+    shortcutsList.innerHTML = '';
+    if (!customDirs.length) {
+      shortcutsWrap.hidden = true;
+      return;
+    }
+    shortcutsWrap.hidden = false;
+    for (const item of customDirs) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'shortcut-chip' + (item.path === currentBrowsePath ? ' active' : '');
+      btn.textContent = item.path;
+      btn.title = item.label || item.path;
+      btn.addEventListener('click', () => browse(item.path));
+      shortcutsList.appendChild(btn);
+    }
+  }
+
+  function renderCrumbs(pathStr) {
+    crumbBox.innerHTML = '';
+    const rootBtn = document.createElement('button');
+    rootBtn.type = 'button';
+    rootBtn.className = 'crumb-btn' + (pathStr === '/' ? ' current' : '');
+    rootBtn.textContent = '/';
+    rootBtn.addEventListener('click', () => browse('/'));
+    crumbBox.appendChild(rootBtn);
+
+    const parts = pathStr.split('/').filter(Boolean);
+    let acc = '';
+    parts.forEach((seg, i) => {
+      acc += '/' + seg;
+      const sep = document.createElement('span');
+      sep.className = 'crumb-sep';
+      sep.textContent = '›';
+      crumbBox.appendChild(sep);
+
+      const target = acc;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'crumb-btn' + (i === parts.length - 1 ? ' current' : '');
+      btn.textContent = seg;
+      btn.addEventListener('click', () => browse(target));
+      crumbBox.appendChild(btn);
+    });
+    crumbBox.scrollLeft = crumbBox.scrollWidth;
+  }
+
+  function setEditing(on) {
+    editing = on;
+    crumbBox.hidden = on;
+    pathInput.hidden = !on;
+    if (on) {
+      pathInput.value = currentBrowsePath;
+      pathInput.focus();
+      pathInput.select();
+    }
+  }
+
+  async function probeWritable(pathStr) {
+    currentWritable = false;
+    selectBtn.disabled = true;
+    setProbe('', '');
+    noticeBanner.hidden = true;
+    try {
+      const url = `${PLUGIN_API}/download/dir/check?path=${encodeURIComponent(pathStr)}`;
+      const resp = await fetch(url, { credentials: 'include' });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+      if (data.writable) {
+        currentWritable = true;
+        selectBtn.disabled = false;
+        setProbe('ok', `当前目录可写入（${data.resolved_path}）`);
+        if (data.notice) {
+          noticeBanner.textContent = data.notice;
+          noticeBanner.hidden = false;
+        }
+      } else {
+        setProbe('warn', data.error || '当前目录无写入权限，请选择已授权目录或其子目录。');
+      }
+    } catch (e) {
+      setProbe('err', `校验目录写权限失败：${e.message || e}`);
+    }
+  }
+
+  async function browse(pathStr) {
+    setEditing(false);
+    setSaveMsg('');
+    dirList.innerHTML = '<div class="dir-empty">读取目录中…</div>';
+    try {
+      const qs = pathStr ? `?path=${encodeURIComponent(pathStr)}` : '';
+      const resp = await fetch(`${FS_BROWSE}${qs}`, { credentials: 'include' });
+      const env = await resp.json();
+      if (!resp.ok || env.success === false) {
+        throw new Error(env.message || env.detail || `HTTP ${resp.status}`);
+      }
+      const view = env.data || env;
+      currentBrowsePath = view.path || '/';
+      renderCrumbs(currentBrowsePath);
+      renderShortcuts();
+      footPath.textContent = currentBrowsePath;
+      footPath.title = currentBrowsePath;
+
+      const entries = Array.isArray(view.entries) ? view.entries : [];
+      dirList.innerHTML = '';
+      if (view.parent && view.parent !== currentBrowsePath) {
+        const upBtn = document.createElement('button');
+        upBtn.type = 'button';
+        upBtn.className = 'dir-row';
+        upBtn.innerHTML =
+          '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>' +
+          '<span class="dir-name">..（返回上一级）</span>';
+        upBtn.addEventListener('click', () => browse(view.parent));
+        dirList.appendChild(upBtn);
+      }
+      if (!entries.length) {
+        const empty = document.createElement('div');
+        empty.className = 'dir-empty';
+        empty.textContent = '该目录下没有子文件夹（可直接点击下方「选择此目录并保存」）';
+        dirList.appendChild(empty);
+      } else {
+        for (const entry of entries) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'dir-row';
+          btn.innerHTML =
+            '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>' +
+            `<span class="dir-name"></span>` +
+            '<svg class="dir-chev" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>';
+          btn.querySelector('.dir-name').textContent = entry.name;
+          btn.addEventListener('click', () => browse(entry.path));
+          dirList.appendChild(btn);
+        }
+      }
+      await probeWritable(currentBrowsePath);
+    } catch (e) {
+      dirList.innerHTML = `<div class="dir-empty">无法打开目录：${String(e.message || e)}</div>`;
+      setProbe('err', String(e.message || e));
+      selectBtn.disabled = true;
+    }
+  }
+
+  async function syncHostSettings(newPath) {
+    // 若当前用户是管理员，顺手同步到 MovieClaw 宿主插件设置（/settings/plugins/hongguo-web）
+    try {
+      const r = await fetch(HOST_SETTINGS, { credentials: 'include' });
+      if (!r.ok) return false;
+      const env = await r.json();
+      const data = env.data || env;
+      if (!data || !data.editable || !data.values) return false;
+      if ((data.values.download_dir || '') === newPath) return true;
+      const nextVals = Object.assign({}, data.values, { download_dir: newPath });
+      const r2 = await fetch(HOST_SETTINGS, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ values: nextVals }),
+      });
+      return r2.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  async function saveDirectory(targetPath) {
+    selectBtn.disabled = true;
+    useDefaultBtn.disabled = true;
+    setSaveMsg('正在校验并保存…');
+    try {
+      const resp = await fetch(`${PLUGIN_API}/download/dir`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: targetPath }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+      dirState = data;
+      savedPathEl.textContent = data.effective_path || '（插件私有目录）';
+      renderShortcuts();
+
+      const synced = await syncHostSettings(targetPath);
+      setSaveMsg(
+        synced
+          ? `已保存并同步到插件设置：${data.effective_path}`
+          : `已保存：${data.effective_path}`,
+        'ok'
+      );
+    } catch (e) {
+      setSaveMsg(`保存失败：${e.message || e}`, 'err');
+      setProbe('err', e.message || String(e));
+    } finally {
+      useDefaultBtn.disabled = false;
+      selectBtn.disabled = !currentWritable;
+    }
+  }
+
+  async function init() {
+    try {
+      const resp = await fetch(`${PLUGIN_API}/download/dirs`, { credentials: 'include' });
+      const data = await resp.json();
+      if (resp.ok && data) {
+        dirState = data;
+        savedPathEl.textContent = data.effective_path || data.default_path || '（未就绪）';
+        renderShortcuts();
+        const startDir = data.current || data.effective_path || '/';
+        await browse(startDir);
+        return;
+      }
+    } catch {
+      // 忽略并从根目录开始浏览
+    }
+    savedPathEl.textContent = '（插件默认目录）';
+    await browse('/');
+  }
+
+  editPathBtn.addEventListener('click', () => setEditing(!editing));
+  pathInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      const raw = pathInput.value.trim();
+      if (raw) browse(raw);
+    } else if (e.key === 'Escape') {
+      setEditing(false);
+    }
+  });
+  refreshBtn.addEventListener('click', () => browse(currentBrowsePath));
+  selectBtn.addEventListener('click', () => saveDirectory(currentBrowsePath));
+  useDefaultBtn.addEventListener('click', () => saveDirectory(''));
+
+  init();
+})();
+</script>
+</body>
+</html>

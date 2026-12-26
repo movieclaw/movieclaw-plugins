@@ -1,0 +1,12 @@
+{
+  "author": "Migflyway",
+  "author_url": "https://github.com/Migflyway",
+  "license": "MIT",
+  "origin": "official",
+  "summary": "红果短剧浏览搜索、离线解密播放、高码率下载与海报/NFO 刮削",
+  "homepage": "https://github.com/sunnysky123/hongguo-web",
+  "issues_url": "https://github.com/movieclaw/movieclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=hongguo-web",
+  "category": "tools",
+  "screenshots": [],
+  "icon": "web/icon.svg"
+}
