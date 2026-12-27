@@ -10,7 +10,8 @@
   - 粘贴「红果短剧 App」整段分享文案或短链，一键解析并定位到分享所在集数起播；
   - 内置纯离线 CENC 解密与 MP4 信令减壳，支持 HTTP Range 拖动、自动连播与下一集预热；
   - 支持制作方、简介、关联其他季切换、本地播放历史与收藏；
-  - 支持单集 / 批量后台下载与失败集手动重试；
+  - 支持卡片右上角直接点击「下载」（无需先点开播放页），打开独立下载弹层后自动检测关联多季，支持「整部全季」一键下载全部季（统一落盘到同一 `剧名 (年份)/Season 01..NN/` 目录）或切回单季范围下载、失败集手动重试；
+  - 完整适配手机端竖屏与触屏交互（双列大海报、非遮挡式顶栏、底部抽屉式下载与选集表单、右下角下载进度悬浮胶囊）；
   - 免手动配置链路密钥（由 MovieClaw 登录态鉴权 + 插件后端自动注入内部密钥）。
 - **高画质原流选档与下载**：
   - 自动跳过上游移动端 ROI 压码标签（`encode_user_tag`），拉取并竞选未压码高码率 1080p 原流（支持回落至内联加密 HEVC 最高档）；
@@ -23,8 +24,8 @@
   - 提供纯目录浏览器 `/apps/hongguo-web/settings.html`（接入 MovieClaw `/api/v1/fs/browse` 逐级浏览服务器目录与子目录，配合 `GET /download/dir/check` 实时校验写权限），无需手填路径，选中保存后即时生效并同步写回 MovieClaw 插件设置页的 `download_dir`；
   - 下载目录不可写或未获授权时明确返回错误并上报 `download_dir` 降级健康，绝不静默落回插件私有目录。
 - **插件后端 API & 管理员接口**（`/api/v1/plugins/hongguo-web/*`）：
-  - 成员区：`/health`、`/rank`、`/latest`、`/filters`、`/browse`、`/search`、`/episodes`、`/seasons`、`/play`、`/video_url`、`/stream`、`/prewarm`、`/img`、`/share/resolve`、`/download/dirs`、`/download/dir/check`、`/download/dir`、`/download/task`、`/download/task/retry`、`/transcode/start`、`/transcode/status`；
-  - 管理员区：`/admin/status`、`/admin/restart`、`/admin/cache`。
+  - 成员区：`/health`、`/rank`、`/latest`、`/filters`、`/browse`、`/search`、`/episodes`、`/seasons`、`/play`、`/video_url`、`/stream`、`/prewarm`、`/img`、`/share/resolve`、`/download/dirs`、`/download/dir/check`、`/download/dir`、`/download/task`、`/download/seasons`、`/download/task/retry`、`/transcode/start`、`/transcode/status`；
+  - 管理员区：`/admin/status`、`/admin/restart`、`/admin/cache`、`/admin/repair-metadata`。
 
 ## 架构、权限与环境要求
 

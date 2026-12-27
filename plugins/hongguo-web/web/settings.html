@@ -316,6 +316,75 @@
   }
   .save-msg.ok { color: var(--ok); }
   .save-msg.err { color: var(--err); }
+  .dir-list {
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+  }
+  @media (max-width: 640px) {
+    body {
+      padding: 10px 10px calc(18px + env(safe-area-inset-bottom, 0px));
+    }
+    .picker-head {
+      padding: 16px 14px 12px;
+    }
+    .picker-body {
+      padding: 12px 14px;
+      gap: 12px;
+    }
+    .pill-link {
+      min-height: 38px;
+      padding: 6px 14px;
+      font-size: 13px;
+    }
+    .shortcut-chip {
+      min-height: 36px;
+      padding: 6px 11px;
+      font-size: 12px;
+    }
+    .tool-btn {
+      width: 42px;
+      height: 42px;
+    }
+    .crumb-box {
+      min-height: 42px;
+      padding: 6px 10px;
+    }
+    .crumb-btn {
+      min-height: 32px;
+      padding: 4px 8px;
+    }
+    .path-edit {
+      min-height: 42px;
+      font-size: 16px;
+    }
+    .dir-list {
+      height: min(44dvh, 320px);
+    }
+    .dir-row {
+      min-height: 44px;
+      padding: 10px 12px;
+      font-size: 14px;
+    }
+    .picker-foot {
+      padding: 12px 14px calc(14px + env(safe-area-inset-bottom, 0px));
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .foot-path {
+      white-space: normal;
+      word-break: break-all;
+    }
+    .foot-actions {
+      width: 100%;
+      flex-direction: column;
+      align-items: stretch;
+    }
+    #selectBtn {
+      width: 100%;
+      min-height: 44px;
+      font-size: 15px;
+    }
+  }
 </style>
 </head>
 <body>

@@ -32,6 +32,7 @@ from .media_meta import (
     SeriesMetadata,
     build_series_metadata,
     detect_image_ext,
+    infer_season_with_base,
     render_episode_nfo,
     render_tvshow_nfo,
 )
@@ -1072,6 +1073,14 @@ class EngineManager:
         if task_id in self._task_show_ready:
             return self._task_poster_file.get(task_id)
 
+        existing_entries: set[str] = set()
+        if meta.season > 1:
+            out_root = self._effective_output_root()
+            if out_root is not None:
+                existing_entries = set(await self._list_output_dir(out_root / meta.show_dir_name))
+        has_existing_poster = any(name.startswith("poster.") for name in existing_entries)
+        has_existing_tvshow = "tvshow.nfo" in existing_entries
+
         poster_filename: str | None = None
         poster = await self.fetch_poster_bytes(meta)
         if poster is not None:
@@ -1079,7 +1088,10 @@ class EngineManager:
             poster_filename = f"poster{ext}"
             season_poster = f"season{meta.season:02d}-poster{ext}"
             try:
-                await self._write_output_bytes((meta.show_dir_name, poster_filename), poster_bytes)
+                if meta.season == 1 or not has_existing_poster:
+                    await self._write_output_bytes(
+                        (meta.show_dir_name, poster_filename), poster_bytes
+                    )
                 await self._write_output_bytes((meta.show_dir_name, season_poster), poster_bytes)
                 self._task_poster_blob[task_id] = (poster_bytes, ext)
             except Exception as exc:  # noqa: BLE001
@@ -1089,9 +1101,10 @@ class EngineManager:
         else:
             self._task_poster_blob[task_id] = None
 
-        nfo_xml = render_tvshow_nfo(meta, poster_filename=poster_filename).encode("utf-8")
         try:
-            await self._write_output_bytes((meta.show_dir_name, "tvshow.nfo"), nfo_xml)
+            if meta.season == 1 or not has_existing_tvshow:
+                nfo_xml = render_tvshow_nfo(meta, poster_filename=poster_filename).encode("utf-8")
+                await self._write_output_bytes((meta.show_dir_name, "tvshow.nfo"), nfo_xml)
             self._task_poster_file[task_id] = poster_filename
             self._task_show_ready.add(task_id)
         except Exception as exc:  # noqa: BLE001
@@ -1211,6 +1224,140 @@ class EngineManager:
             "episode_min": ep_numbers[0] if ep_numbers else None,
             "episode_max": ep_numbers[-1] if ep_numbers else None,
             "show_dir_entries": await self._list_output_dir(show_path),
+        }
+
+    async def start_seasons_download(
+        self,
+        items: list[dict[str, Any]],
+        *,
+        base_title: str = "",
+        year: int | None = None,
+    ) -> dict[str, Any]:
+        """一次性启动多季整部下载：统一归入同一剧集目录（Season 01 / Season 02 …），避免分季冲突或拆散目录。"""
+        out_root, err = await self.ensure_output_download_ready()
+        if err is not None or out_root is None:
+            raise ValueError(err or "下载目录不可用")
+
+        deduped: list[dict[str, Any]] = []
+        seen_sids: set[str] = set()
+        for row in items:
+            sid = str(row.get("series_id") or "").strip()
+            if not sid or sid in seen_sids:
+                continue
+            seen_sids.add(sid)
+            deduped.append(row)
+        if not deduped:
+            raise ValueError("请至少选择一季进行下载")
+
+        # 1) 预先拉取并汇总所有待下载季的元数据，计算统一剧名、统一首播年份与不冲突的季号
+        prepared: list[tuple[dict[str, Any], SeriesMetadata]] = []
+        for row in deduped:
+            sid = str(row["series_id"]).strip()
+            hints = dict(row.get("metadata") or {})
+            if row.get("title") and not hints.get("title"):
+                hints["title"] = str(row["title"]).strip()
+            meta = await self.prepare_download_metadata(sid, extra_hints=hints or None)
+            prepared.append((row, meta))
+
+        unified_title = (base_title or "").strip()
+        if not unified_title:
+            unified_title = prepared[0][1].show_title
+        else:
+            from .media_meta import parse_show_and_season
+
+            unified_title, _ = parse_show_and_season(unified_title)
+
+        candidate_years = [m.year for _, m in prepared if m.year is not None]
+        unified_year = year if year is not None else (min(candidate_years) if candidate_years else None)
+
+        used_seasons: set[int] = set()
+        ordered: list[tuple[int, dict[str, Any], SeriesMetadata]] = []
+        for row, meta in prepared:
+            req_season = row.get("season")
+            try:
+                explicit_s = int(req_season) if req_season is not None else None
+            except (ValueError, TypeError):
+                explicit_s = None
+            inferred = infer_season_with_base(
+                meta.raw_title or str(row.get("title") or ""),
+                unified_title,
+                fallback=explicit_s or meta.season or 1,
+            )
+            season_num = explicit_s if (explicit_s and explicit_s > 1 and inferred == 1) else inferred
+            while season_num in used_seasons:
+                season_num += 1
+            used_seasons.add(season_num)
+            meta.show_title = unified_title
+            meta.season = season_num
+            if unified_year is not None:
+                meta.year = unified_year
+            ordered.append((season_num, row, meta))
+
+        ordered.sort(key=lambda pair: pair[0])
+
+        # 2) 按季号顺序逐季启动 Node 下载任务并挂接统一元数据与后台整理器
+        headers = {"x-api-key": self.api_key} if self.api_key else {}
+        client = self.client()
+        tasks_out: list[dict[str, Any]] = []
+        failed_out: list[dict[str, Any]] = []
+
+        for season_num, row, meta in ordered:
+            body: dict[str, Any] = {"series_id": meta.series_id}
+            if row.get("start") is not None:
+                body["start"] = int(row["start"])
+            if row.get("end") is not None:
+                body["end"] = int(row["end"])
+            try:
+                resp = await client.post(
+                    f"{self.base_url}/download/task",
+                    headers=headers,
+                    json=body,
+                    timeout=60.0,
+                )
+            except httpx.HTTPError as exc:
+                failed_out.append(
+                    {"series_id": meta.series_id, "season": season_num, "error": f"连接引擎失败：{exc}"}
+                )
+                continue
+            if resp.status_code != 200:
+                detail = resp.text[:200]
+                with contextlib.suppress(ValueError):
+                    j = resp.json()
+                    if isinstance(j, dict):
+                        detail = str(j.get("error") or j.get("detail") or detail)
+                failed_out.append(
+                    {"series_id": meta.series_id, "season": season_num, "error": detail}
+                )
+                continue
+            try:
+                payload = resp.json()
+            except ValueError:
+                failed_out.append(
+                    {"series_id": meta.series_id, "season": season_num, "error": "引擎返回非 JSON"}
+                )
+                continue
+            task = payload.get("task") if isinstance(payload, dict) else None
+            if not isinstance(task, dict) or not task.get("id"):
+                failed_out.append(
+                    {"series_id": meta.series_id, "season": season_num, "error": "引擎未返回任务 ID"}
+                )
+                continue
+            tid = str(task["id"])
+            if self.settings.generate_media_metadata:
+                self.register_download_task(tid, meta)
+            payload = await self.sync_download_task(payload)
+            self.watch_download_task(tid)
+            tasks_out.append(payload["task"])
+
+        show_dir_display = str(out_root / ordered[0][2].show_dir_name)
+        return {
+            "ok": len(tasks_out) > 0,
+            "show_title": unified_title,
+            "year": unified_year,
+            "show_dir": show_dir_display,
+            "started": len(tasks_out),
+            "failed": failed_out,
+            "tasks": tasks_out,
         }
 
     async def _mirror_legacy_mp4s(self, task: dict[str, Any]) -> None:

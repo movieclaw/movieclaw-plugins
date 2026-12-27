@@ -512,6 +512,7 @@ html.mc-plugin .brand .sub {
   position: absolute;
   top: 8px;
   left: 8px;
+  max-width: calc(100% - 80px);
   padding: 2px 7px;
   border-radius: 7px;
   background: rgba(0, 0, 0, 0.72);
@@ -520,6 +521,58 @@ html.mc-plugin .brand .sub {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 卡片直接下载按钮：右上角磨砂胶囊，无需点开播放器即可唤起下载/全季弹层 */
+.card .card-dl-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 0 9px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 999px;
+  background: rgba(14, 16, 22, 0.78);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #f3f5f9;
+  font-family: inherit;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.34);
+  transition: background 150ms ease, color 150ms ease, border-color 150ms ease, transform 120ms ease;
+}
+.card .card-dl-btn svg {
+  display: block;
+  flex-shrink: 0;
+  pointer-events: none;
+}
+.card .card-dl-btn:hover {
+  background: var(--cta-bg);
+  color: var(--cta-fg);
+  border-color: transparent;
+}
+.card .card-dl-btn:active {
+  transform: scale(0.94);
+}
+html[data-theme="light"] .card .card-dl-btn {
+  background: rgba(17, 24, 39, 0.8);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.28);
+}
+html[data-theme="light"] .card .card-dl-btn:hover {
+  background: var(--cta-bg);
+  color: var(--cta-fg);
 }
 .card .eps {
   position: absolute;
@@ -1234,7 +1287,7 @@ html[data-theme="light"] .modal-card {
   left: 50%;
   bottom: 72px;
   transform: translateX(-50%);
-  z-index: 90;
+  z-index: 98;
   max-width: 84vw;
   padding: 9px 18px;
   border: 1px solid var(--line-strong);
@@ -1258,25 +1311,86 @@ html[data-theme="light"] .modal-card {
   justify-self: start;
 }
 
-/* ---------- 下载范围卡片 ---------- */
-.dl-card {
-  position: fixed;
-  z-index: 96;
-  width: min(360px, calc(100vw - 16px));
-  padding: 12px;
-  border: 1px solid var(--line-strong);
-  border-radius: 16px;
-  background: var(--bg-elev2);
-  backdrop-filter: blur(24px);
-  box-shadow: var(--shadow);
+/* ---------- 独立下载弹层（支持卡片直达 + 多季整部一键下载） ---------- */
+#dlModal {
+  z-index: 85;
 }
-.dl-card[hidden] { display: none; }
-#dlHint { margin: 0 0 6px; font-size: var(--text-sub); line-height: 1.6; }
+.dl-sheet {
+  width: min(540px, 100%);
+  max-height: min(88vh, 88dvh);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.dl-sheet-head {
+  padding: 18px 20px 14px;
+  margin: 0;
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+}
+.dl-head-copy { min-width: 0; }
+.dl-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding: 14px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.dl-sheet-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 12px 20px calc(12px + var(--safe-b));
+  border-top: 1px solid var(--line);
+  background: var(--surface-inset);
+  flex-shrink: 0;
+}
+.dl-meta-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface-inset);
+}
+.dl-cover {
+  flex-shrink: 0;
+  width: 48px;
+  height: 64px;
+  border-radius: 9px;
+  overflow: hidden;
+  background: var(--poster-bg);
+}
+.dl-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.dl-cover .ph {
+  width: 100%; height: 100%;
+  display: grid; place-items: center;
+  color: var(--fg-mute); font-size: 11px;
+}
+.dl-meta-copy { min-width: 0; flex: 1; }
+.dl-drama-name {
+  font-size: var(--text-body);
+  font-weight: 650;
+  color: var(--fg);
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.dl-hint { margin: 4px 0 0; font-size: var(--text-sub); line-height: 1.5; }
 .dl-dir-box {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  margin: 8px 0 4px;
+  gap: 6px;
+  margin: 0;
 }
 .dl-dir-box-prog { margin: 0 0 10px; }
 .dl-dir-label {
@@ -1287,9 +1401,10 @@ html[data-theme="light"] .modal-card {
 .dl-dir-select {
   width: 100%;
   min-width: 0;
-  padding: 8px 10px;
+  min-height: 40px;
+  padding: 8px 12px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--surface-inset);
   color: var(--fg);
   font-family: inherit;
@@ -1297,17 +1412,185 @@ html[data-theme="light"] .modal-card {
   line-height: 1.4;
   cursor: pointer;
 }
-.dl-dir-select:focus { outline: none; border-color: var(--line-strong); }
+.dl-dir-select:focus { outline: none; border-color: var(--line-strong); box-shadow: 0 0 0 3px var(--accent-soft); }
 .dl-dir-select:disabled { opacity: 0.6; cursor: wait; }
 .dl-dir-err {
   margin: 2px 0 0;
   font-size: var(--text-sub);
   line-height: 1.5;
-  color: #ff6b6b;
+  color: var(--err);
 }
 .dl-dir-err[hidden] { display: none; }
-.dl-range { align-items: center; gap: 10px; margin: 10px 0 2px; }
-.dl-range label {
+
+/* 多季整部下载区域 */
+.dl-seasons-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--glass-fill);
+}
+.dl-seasons-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.dl-seasons-status {
+  font-size: var(--text-ui);
+  font-weight: 600;
+  color: var(--fg);
+}
+.dl-mode-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-inset);
+}
+.dl-mode-tab {
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--fg-dim);
+  font-family: inherit;
+  font-size: var(--text-ui);
+  font-weight: 500;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+}
+.dl-mode-tab:hover { color: var(--fg); background: var(--glass-hover); }
+.dl-mode-tab.active {
+  background: var(--cta-bg);
+  color: var(--cta-fg);
+  font-weight: 600;
+  box-shadow: var(--cta-shadow);
+}
+.dl-season-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.dl-sel-summary { font-size: var(--text-sub); }
+.dl-season-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 230px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+}
+.dl-season-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-inset);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.dl-season-row:hover {
+  border-color: var(--line-strong);
+  background: var(--glass-hover);
+}
+.dl-season-row.checked {
+  border-color: var(--line-strong);
+  background: var(--accent-soft);
+}
+.dl-season-row.is-running {
+  opacity: 0.72;
+  cursor: default;
+}
+.dl-season-chk {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: var(--accent-strong);
+  cursor: pointer;
+}
+.dl-season-pill {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--glass-fill);
+  color: var(--fg);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.dl-season-info {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.dl-season-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-ui);
+  font-weight: 600;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dl-season-meta {
+  font-size: var(--text-sub);
+  color: var(--fg-mute);
+}
+.dl-season-cur, .dl-season-run {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+}
+.dl-season-cur {
+  background: var(--glass-hover);
+  color: var(--fg-dim);
+}
+.dl-season-run {
+  background: color-mix(in srgb, var(--ok) 18%, transparent);
+  color: var(--ok);
+}
+
+/* 单季选集范围 */
+.dl-range-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.dl-presets { gap: 8px; }
+.dl-range {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+}
+.dl-num-field {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1316,17 +1599,57 @@ html[data-theme="light"] .modal-card {
   white-space: nowrap;
 }
 .dl-range input {
-  width: 72px;
-  padding: 7px 10px;
+  width: 100%;
+  min-width: 72px;
+  min-height: 40px;
+  padding: 8px 10px;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--surface-inset);
   color: var(--fg);
   font-size: var(--text-body);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
 }
-.dl-range input:focus { outline: none; border-color: var(--line-strong); }
-.dl-ops { justify-content: flex-end; gap: 8px; margin-top: 12px; }
-.dl-note { margin: 10px 0 0; font-size: var(--text-sub); line-height: 1.6; }
+.dl-range input:focus { outline: none; border-color: var(--line-strong); box-shadow: 0 0 0 3px var(--accent-soft); }
+.dl-range-sep { flex-shrink: 0; font-size: var(--text-ui); }
+.dl-note { margin: 0; font-size: var(--text-sub); line-height: 1.55; }
+
+/* 手机端悬浮下载进度胶囊（仅在有下载任务进行中显示） */
+.dl-fab {
+  position: fixed;
+  right: 16px;
+  bottom: calc(20px + var(--safe-b));
+  z-index: 45;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 42px;
+  padding: 0 15px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--cta-bg);
+  color: var(--cta-fg);
+  font-family: inherit;
+  font-size: var(--text-ui);
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.36);
+  transition: transform 140ms ease, filter 140ms ease;
+}
+.dl-fab:hover { filter: brightness(1.05); }
+.dl-fab:active { transform: scale(0.96); }
+.dl-fab-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ok);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 28%, transparent);
+}
+@media (min-width: 641px) {
+  .dl-fab { bottom: calc(52px + var(--safe-b)); }
+}
 
 /* ---------- 其他季卡片 ---------- */
 .season-card {
@@ -1523,41 +1846,108 @@ html { -webkit-tap-highlight-color: transparent; }
 
 @media (max-width: 767px) {
   :root { --page-inset: 1rem; }
+  .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 12px; }
 }
 
 @media (max-width: 640px) {
-  .sub { display: none; }
-  .topbar-right { gap: 6px; }
-  #search { width: 96px; }
-  #search:focus { width: 128px; }
-  .search-btn { padding: 0 11px; font-size: 12px; }
-  .logo { font-size: 17px; }
+  /* 手机端顶栏与底栏改为常规流式布局，彻底避免吸顶遮挡列表与操作区 */
+  .topbar {
+    position: relative;
+    top: auto;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 12px 12px 10px;
+  }
+  .statusbar {
+    position: relative;
+    bottom: auto;
+  }
+  .brand {
+    order: 1;
+    margin-right: auto;
+  }
+  .brand .sub { display: none; }
+  .logo { font-size: 18px; }
+  .topbar-right {
+    display: contents;
+  }
+  .topbar-right .icon-btn {
+    order: 2;
+    width: 38px;
+    height: 38px;
+  }
+  .search-box {
+    order: 3;
+    flex: 1 1 100%;
+    min-width: 0;
+    height: 44px;
+    padding: 4px 5px 4px 12px;
+  }
+  #search {
+    width: auto;
+    font-size: 16px;
+    padding: 6px 4px;
+  }
+  #search:focus { width: auto; }
+  .search-btn {
+    height: 34px;
+    padding: 0 14px;
+    font-size: 13px;
+  }
+  .tabs {
+    order: 4;
+    flex: 1 1 100%;
+    justify-content: space-between;
+    padding: 4px;
+  }
+  .tab {
+    flex: 1;
+    min-height: 38px;
+    text-align: center;
+    padding: 7px 8px;
+    font-size: 14px;
+  }
+  .view { padding: 14px 12px calc(32px + var(--safe-b)); }
+  .section-head { margin: 2px 0 12px; gap: 8px; }
+  .chip { min-height: 36px; padding: 6px 14px; font-size: 13px; }
   .video-box { max-height: 46vh; }
+  .card .card-dl-btn {
+    min-height: 32px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+}
+
+@media (max-width: 540px) {
+  /* 手机竖屏改两列大海报，剧名与直接下载按钮均清晰易点 */
+  .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px 12px;
+  }
+  .grid .card { min-width: 0; }
+  .card .poster { border-radius: 14px; }
+  .card .title { font-size: 13.5px; margin: 8px 0 2px; }
+  .card .tags { font-size: 11.5px; }
 }
 
 @media (max-width: 430px) {
-  .topbar { gap: 10px; padding: 10px 12px; }
-  .topbar-right { gap: 5px; }
-  .topbar-right .icon-btn { width: 32px; height: 32px; }
+  .topbar-right { gap: 6px; }
+  .topbar-right .icon-btn { width: 38px; height: 38px; }
   .search-lead-ic { display: none; }
-  .search-btn { padding: 0 10px; }
-  .search-btn .tx-search { display: none; }
-  .search-btn .ic-search { display: inline-block; }
-  #search { width: 72px; padding-left: 4px; font-size: 13px; }
-  #search:focus { width: 104px; }
 }
 
 @media (pointer: coarse) {
-  .tab { min-height: 36px; }
+  .tab { min-height: 38px; }
   .icon-btn { min-width: 40px; min-height: 40px; }
-  .mini-btn { min-height: 34px; }
+  .mini-btn { min-height: 36px; padding: 6px 13px; }
+  .btn { min-height: 42px; }
 }
 
 @media (min-width: 768px) and (pointer: coarse) {
   .grid { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 22px 18px; }
   .card .title { font-size: 14px; }
   .ep-grid { grid-template-columns: repeat(6, minmax(44px, 1fr)); max-height: 52vh; }
-  .epx { height: 40px; font-size: 14px; }
+  .epx { height: 42px; font-size: 14px; }
 }
 
 /* ============ APK 原生模式（保留兼容） ============ */
@@ -1673,39 +2063,85 @@ body.native .info-pop { z-index: 60; }
 }
 #fpSpeedPop button.on { background: var(--cta-bg); color: var(--cta-fg); }
 
-/* ---------- 手机端（≤480px）布局优化 ---------- */
-@media (max-width: 480px) {
-  .topbar { flex-wrap: wrap; gap: 8px; padding: 10px 12px; }
-  .brand .sub { display: none; }
-  .topbar-right { flex: 1 1 auto; flex-wrap: wrap; row-gap: 8px; justify-content: flex-end; }
-  .search-box { flex: 1 1 100%; min-width: 0; height: 38px; padding-left: 12px; }
-  #search { width: auto; }
-  #search:focus { width: auto; }
-  .search-btn { height: 30px; padding: 0 14px; }
-  .tabs { flex: 1 1 100%; justify-content: space-between; }
-  .tab { flex: 1; text-align: center; padding: 6px 8px; }
-  .view { padding: 14px 12px calc(32px + var(--safe-b)); }
-  .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 10px; }
-  .grid .card { min-width: 0; }
-  .card .poster { border-radius: 12px; }
-  .card .title { font-size: 12.5px; margin: 6px 0 2px; }
-  .card .tags { font-size: 11px; }
-  .modal-card { padding: 14px 12px; }
-  .title-row { flex-wrap: wrap; row-gap: 6px; }
-  .ep-grid { grid-template-columns: repeat(auto-fill, minmax(46px, 1fr)); }
-}
-
 /* ---------- 手机端播放器铺满视口 & 底部抽屉 ---------- */
 @media (max-width: 640px), (max-height: 480px) {
-  .modal { padding: 10px; }
-  .modal-card {
-    padding: 14px;
-    border-radius: 16px;
-    max-height: calc(100dvh - 20px);
-    overscroll-behavior: contain;
+  body:has(.modal:not([hidden])) { overflow: hidden; }
+  .modal {
+    align-items: end;
+    padding: 0;
   }
-  #player { padding: 0; background: var(--bg); backdrop-filter: none; }
-  body:has(#player:not([hidden])) { overflow: hidden; }
+  .modal-card {
+    width: 100%;
+    max-width: none;
+    padding: 16px 14px calc(16px + var(--safe-b));
+    border-radius: 20px 20px 0 0;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+    max-height: 88dvh;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  .modal-card.narrow,
+  #dlProgModal .modal-card,
+  #libModal .modal-card,
+  #shareModal .modal-card {
+    width: 100%;
+  }
+  #dlModal .dl-sheet {
+    padding: 0;
+    max-height: 90dvh;
+  }
+  .dl-sheet-head {
+    padding: 14px 14px 12px;
+  }
+  .dl-body {
+    padding: 12px 14px;
+    gap: 12px;
+  }
+  .dl-dir-select,
+  .dl-range input {
+    min-height: 44px;
+    font-size: 16px;
+  }
+  .dl-mode-tab {
+    min-height: 42px;
+    font-size: 14px;
+  }
+  .dl-season-row {
+    min-height: 52px;
+    padding: 10px 12px;
+  }
+  .dl-season-chk {
+    width: 20px;
+    height: 20px;
+  }
+  .dl-season-list {
+    max-height: 36dvh;
+  }
+  .dl-sheet-foot {
+    padding: 12px 14px calc(12px + var(--safe-b));
+  }
+  .dl-sheet-foot .btn {
+    min-height: 44px;
+    font-size: 15px;
+  }
+  .dl-sheet-foot .btn.primary {
+    flex: 1;
+  }
+  .dl-prog-list,
+  .lib-list {
+    max-height: 48dvh;
+    -webkit-overflow-scrolling: touch;
+  }
+  .dl-prog-ops .btn,
+  .share-ops .btn {
+    min-height: 42px;
+  }
+  #shareText {
+    font-size: 16px;
+  }
+  #player { padding: 0; background: var(--bg); backdrop-filter: none; align-items: stretch; }
   #player .modal-card {
     display: flex; flex-direction: column;
     width: 100%; max-width: none; height: 100dvh; max-height: none;
@@ -1720,7 +2156,7 @@ body.native .info-pop { z-index: 60; }
   #player .title-row { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   #player .title-row::-webkit-scrollbar { display: none; }
   #player .title-row h3 { flex: 0 1 auto; max-width: 60%; font-size: 15px; }
-  #player .info-btn { padding: 5px 10px; }
+  #player .info-btn { min-height: 34px; padding: 5px 11px; }
   #player #pFull { display: none; }
   #player #pClose { width: 42px; height: 42px; font-size: 18px; }
   #player .video-box { flex: 1; min-height: 0; width: 100%; max-height: none; margin: 0; border-radius: 0; aspect-ratio: auto; }
@@ -1732,19 +2168,24 @@ body.native .info-pop { z-index: 60; }
   #player .foot-left { grid-area: eps; }
   #player .pStatus-wrap { grid-area: status; }
   #player #autoNextBtn { grid-area: next; }
-  #player .ep-btn, #player #autoNextBtn { min-height: 38px; padding-top: 0; padding-bottom: 0; font-size: 13px; }
-  #player .player-foot #pStatus { font-size: 12px; }
+  #player .ep-btn, #player #autoNextBtn { min-height: 42px; padding-top: 0; padding-bottom: 0; font-size: 14px; }
+  #player .player-foot #pStatus { font-size: 12px; min-height: 2em; }
   .info-pop, #pMakerPop { width: calc(100vw - 24px); max-height: 45dvh; }
   #player:not([hidden]) ~ #toast { bottom: calc(96px + var(--safe-b)); }
 
-  .ep-card, .dl-card, .season-card {
+  .ep-card, .season-card {
     left: 0 !important; right: 0; top: auto !important; bottom: 0;
     width: 100%; max-width: none;
-    border-radius: 18px 18px 0 0; border-left: none; border-right: none; border-bottom: none;
-    padding: 14px 14px calc(14px + var(--safe-b));
+    border-radius: 20px 20px 0 0; border-left: none; border-right: none; border-bottom: none;
+    padding: 16px 14px calc(16px + var(--safe-b));
     box-shadow: 0 -10px 34px rgba(0, 0, 0, 0.42);
   }
-  .ep-grid { grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 8px; max-height: 45dvh; }
-  .epx { height: 38px; font-size: 14px; }
-  .season-list { max-height: 45dvh; }
+  .ep-grid {
+    grid-template-columns: repeat(auto-fill, minmax(54px, 1fr));
+    gap: 8px;
+    max-height: 48dvh;
+    -webkit-overflow-scrolling: touch;
+  }
+  .epx { height: 42px; font-size: 14px; }
+  .season-list { max-height: 48dvh; -webkit-overflow-scrolling: touch; }
 }

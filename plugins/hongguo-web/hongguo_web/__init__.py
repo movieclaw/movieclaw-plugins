@@ -76,6 +76,21 @@ class DownloadStartBody(BaseModel):
     metadata: dict[str, Any] | None = None
 
 
+class DownloadSeasonItemBody(BaseModel):
+    series_id: str
+    season: int | None = None
+    title: str = ""
+    start: int | None = None
+    end: int | None = None
+    metadata: dict[str, Any] | None = None
+
+
+class DownloadSeasonsBody(BaseModel):
+    base_title: str = ""
+    year: int | None = None
+    items: list[DownloadSeasonItemBody]
+
+
 class DownloadRetryBody(BaseModel):
     id: str
     indexes: list[int] | None = None
@@ -647,6 +662,25 @@ def build_routers(
                     engine.watch_download_task(tid)
                     return JSONResponse(content=payload, status_code=resp.status_code)
         return resp
+
+    @member.post(
+        "/download/seasons",
+        operation_id=f"plugins.{PLUGIN_ID}.download-seasons",
+        summary="一次性下载多季红果短剧（整部所有季全部集，统一按 Season 01/02 落盘）",
+    )
+    async def download_seasons(body: DownloadSeasonsBody) -> dict[str, Any]:
+        try:
+            await engine.ensure_ready()
+        except EngineUnavailableError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        try:
+            return await engine.start_seasons_download(
+                [item.model_dump(exclude_none=True) for item in body.items],
+                base_title=body.base_title,
+                year=body.year,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @member.get(
         "/download/task",

@@ -67,6 +67,22 @@ def parse_show_and_season(raw_title: str) -> tuple[str, int]:
     return title, 1
 
 
+def infer_season_with_base(raw_title: str, base_title: str, fallback: int = 1) -> int:
+    """结合已知基础剧名推断季号（兼容「剧名10」这类无「第/季」后缀的续季命名）。"""
+    _, parsed = parse_show_and_season(raw_title)
+    if parsed > 1:
+        return parsed
+    raw = (raw_title or "").strip()
+    base = (base_title or "").strip()
+    if raw and base and raw.startswith(base):
+        suffix = raw[len(base) :].strip(" ·:：-_")
+        if suffix.isdigit():
+            num = int(suffix)
+            if 1 <= num <= 99:
+                return num
+    return fallback if 1 <= fallback <= 99 else 1
+
+
 def sanitize_filename(name: str, *, fallback: str = "未命名") -> str:
     cleaned = _ILLEGAL_NAME_RE.sub(" ", str(name or ""))
     cleaned = _MULTI_SPACE_RE.sub(" ", cleaned).strip(" .")
