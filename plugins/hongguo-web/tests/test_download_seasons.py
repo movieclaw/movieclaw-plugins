@@ -15,7 +15,13 @@ from fastapi.testclient import TestClient
 from hongguo_web import build_routers
 from hongguo_web.config import Settings
 from hongguo_web.engine_runner import EngineManager
-from hongguo_web.media_meta import infer_season_with_base
+from hongguo_web.media_meta import (
+    infer_season_with_base,
+    inject_tmdb_id_into_tvshow_nfo,
+    pick_tmdb_tv_id,
+    read_tvshow_nfo_tmdb_id,
+    split_show_dir_name,
+)
 from tests.test_media_meta import FAKE_JPEG_BYTES, FakeFiles, FakeHealth, FakeStore
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -224,3 +230,265 @@ def test_web_assets_contain_card_download_multiseason_and_mobile_rules() -> None
     assert ".dl-sheet" in css
     assert "align-items: end;" in css
     assert "@media (max-width: 640px)" in settings_html
+
+
+class _FakeHostOps:
+    def __init__(self, *, root: Path, search_map: dict[str, list[dict[str, Any]]]) -> None:
+        self.root = root
+        self.search_map = search_map
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+
+    async def call(self, op_id: str, params: dict[str, Any] | None = None) -> Any:
+        args = dict(params or {})
+        self.calls.append((op_id, args))
+        if op_id == "search.titles":
+            q = str(args.get("query") or "")
+            return {"titles": self.search_map.get(q, [])}
+        if op_id == "library.list":
+            return [
+                {
+                    "id": 10,
+                    "name": "漫剧",
+                    "kind": "tv",
+                    "root_paths": [str(self.root)],
+                    "primary_root": str(self.root),
+                }
+            ]
+        if op_id == "library.scan.start":
+            return {"job_id": "job_scan_test", "status": "queued"}
+        raise RuntimeError(f"unexpected op {op_id}")
+
+
+def test_pick_tmdb_tv_id_and_nfo_injection_compatible_with_movieclaw(tmp_path: Path) -> None:
+    from movieclaw_api.services.library.nfo import read_entry_identity
+    from movieclaw_api.services.library.units import resolve_units
+
+    titles = [
+        {
+            "title_ref": "tmdb:movie:999999",
+            "provider": "tmdb",
+            "external_id": "999999",
+            "media_type": "movie",
+            "title": "魔神人生：弃子问天",
+            "release_year": 2026,
+        },
+        {
+            "title_ref": "tmdb:tv:339287",
+            "provider": "tmdb",
+            "external_id": "339287",
+            "media_type": "tv",
+            "title": "魔神人生：弃子问天",
+            "original_title": "",
+            "release_year": None,
+        },
+    ]
+    assert pick_tmdb_tv_id("魔神人生 弃子问天", 2026, titles) == 339287
+    # 年份偏差超过 2 年的老同名剧绝不误挂
+    old_only = [
+        {
+            "title_ref": "tmdb:tv:12345",
+            "provider": "tmdb",
+            "external_id": "12345",
+            "media_type": "tv",
+            "title": "同名老剧",
+            "release_year": 2008,
+        }
+    ]
+    assert pick_tmdb_tv_id("同名老剧", 2026, old_only) is None
+
+    # 校验 split_show_dir_name
+    assert split_show_dir_name("魔神人生 弃子问天 (2026)") == ("魔神人生 弃子问天", None, 2026)
+    assert split_show_dir_name("万妖图录传第二季 (2026)") == ("万妖图录传", 2, 2026)
+
+    # 校验无损注入 <tmdbid> 并被 MovieClaw 原生 NFO 解析器与 resolve_units 正确识别
+    original_nfo = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+        "<tvshow>\n"
+        "  <title>魔神人生:弃子问天</title>\n"
+        "  <plot>完整剧情简介</plot>\n"
+        '  <thumb aspect="poster">poster.jpg</thumb>\n'
+        '  <uniqueid type="hongguo" default="true">7692463987333532697</uniqueid>\n'
+        "</tvshow>\n"
+    )
+    updated, changed = inject_tmdb_id_into_tvshow_nfo(original_nfo, 339287)
+    assert changed is True
+    assert read_tvshow_nfo_tmdb_id(updated) == 339287
+    assert "完整剧情简介" in updated
+    assert "7692463987333532697" in updated
+    # 再次注入幂等
+    _, changed_again = inject_tmdb_id_into_tvshow_nfo(updated, 339287)
+    assert changed_again is False
+
+    show_dir = tmp_path / "魔神人生 弃子问天 (2026)"
+    s2_dir = show_dir / "Season 02"
+    s2_dir.mkdir(parents=True)
+    nfo_path = show_dir / "tvshow.nfo"
+    nfo_path.write_text(updated, encoding="utf-8")
+    ident = read_entry_identity(nfo_path)
+    assert ident is not None and ident.tmdb_id == 339287
+
+    ep_s2 = s2_dir / "魔神人生 弃子问天 - S02E01.mp4"
+    ep_s2.write_bytes(b"mp4")
+    # 即使 TMDB 台账仅含第 1 季，显式 S02E01 仍被 MovieClaw resolve_units 正确接纳为 (2, 1)
+    units = resolve_units([ep_s2], known_seasons={1})
+    assert units[ep_s2].season == 2
+    assert units[ep_s2].episode == 1
+
+
+@pytest.mark.asyncio
+async def test_multiseason_download_pins_tmdb_and_separate_season_reuses_dir(tmp_path: Path) -> None:
+    engine, files, raw_dirs = _make_multi_season_engine(tmp_path)
+    out_root = Path(files.path("plugin", "downloads"))
+    engine._host_ops = _FakeHostOps(
+        root=out_root,
+        search_map={
+            "美食发家记": [
+                {
+                    "title_ref": "tmdb:tv:778899",
+                    "provider": "tmdb",
+                    "external_id": "778899",
+                    "media_type": "tv",
+                    "title": "美食发家记",
+                    "release_year": 2025,
+                }
+            ]
+        },
+    )
+
+    res = await engine.start_seasons_download(
+        [
+            {"series_id": "sid_s1", "title": "美食发家记第一季"},
+            {"series_id": "sid_s2", "title": "美食发家记2"},
+        ],
+        base_title="美食发家记",
+    )
+    assert res["ok"] is True
+    tvshow_xml = (out_root / "美食发家记 (2025)" / "tvshow.nfo").read_text("utf-8")
+    assert read_tvshow_nfo_tmdb_id(tvshow_xml) == 778899
+    assert '<uniqueid type="tmdb" default="true">778899</uniqueid>' in tvshow_xml
+
+    # 模拟后续单季下载第 2 季（上游年份 2026）：应自动复用已有「美食发家记 (2025)」目录与 tmdb_id
+    meta_s2 = await engine.prepare_download_metadata("sid_s2")
+    meta_s2.show_title = "美食发家记"
+    await engine._adopt_existing_show_dir(meta_s2)
+    assert meta_s2.year == 2025
+    assert meta_s2.tmdb_id == 778899
+
+    engine._proc = None
+    await engine.stop()
+
+
+def test_admin_repair_multiseason_merges_legacy_dirs_pins_tmdb_and_scans(tmp_path: Path) -> None:
+    engine, files, _ = _make_multi_season_engine(tmp_path)
+    out_root = Path(files.path("plugin", "downloads"))
+    # 直接写模式用于完整测试重命名/清理目录
+    engine.workspace_mode = "direct"
+    engine._mirror_downloads = False
+    engine._use_plugin_files_for_output = False
+    engine.output_download_root = out_root
+    out_root.mkdir(parents=True, exist_ok=True)
+
+    # 场景 1：旧版按季拆散的两个目录（第一季 2025 + 第二季 2026）
+    old_s1 = out_root / "旧剧第一季 (2025)"
+    (old_s1 / "Season 01").mkdir(parents=True)
+    (old_s1 / "tvshow.nfo").write_text(
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+        "<tvshow><title>旧剧</title><uniqueid type=\"hongguo\" default=\"true\">1001</uniqueid></tvshow>\n",
+        encoding="utf-8",
+    )
+    (old_s1 / "poster.jpg").write_bytes(FAKE_JPEG_BYTES)
+    (old_s1 / "season01-poster.jpg").write_bytes(FAKE_JPEG_BYTES)
+    (old_s1 / "Season 01" / "旧剧第一季 - S01E01.mp4").write_bytes(b"ep1-s1")
+    (old_s1 / "Season 01" / "旧剧第一季 - S01E01.nfo").write_text(
+        "<episodedetails><localtitle>旧剧第一季</localtitle><season>1</season><episode>1</episode></episodedetails>",
+        encoding="utf-8",
+    )
+
+    old_s2 = out_root / "旧剧第二季 (2026)"
+    (old_s2 / "Season 01").mkdir(parents=True)
+    (old_s2 / "season01-poster.jpg").write_bytes(FAKE_PNG_BYTES)
+    (old_s2 / "Season 01" / "旧剧第二季 - S01E01.mp4").write_bytes(b"ep1-s2")
+    (old_s2 / "Season 01" / "旧剧第二季 - S01E01.nfo").write_text(
+        "<episodedetails><localtitle>旧剧第二季</localtitle><season>1</season><episode>1</episode></episodedetails>",
+        encoding="utf-8",
+    )
+
+    # 场景 2：已在单目录多季但缺少 <tmdbid>（真实 NAS 3737 魔神人生复现）
+    ms_dir = out_root / "魔神人生 弃子问天 (2026)"
+    (ms_dir / "Season 01").mkdir(parents=True)
+    (ms_dir / "Season 02").mkdir(parents=True)
+    (ms_dir / "tvshow.nfo").write_text(
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+        "<tvshow>\n"
+        "  <title>魔神人生:弃子问天</title>\n"
+        "  <plot>叶秋本是拒北王失散的长子</plot>\n"
+        '  <uniqueid type="hongguo" default="true">7692463987333532697</uniqueid>\n'
+        "</tvshow>\n",
+        encoding="utf-8",
+    )
+
+    host_ops = _FakeHostOps(
+        root=out_root,
+        search_map={
+            "魔神人生 弃子问天": [
+                {
+                    "title_ref": "tmdb:tv:339287",
+                    "provider": "tmdb",
+                    "external_id": "339287",
+                    "media_type": "tv",
+                    "title": "魔神人生：弃子问天",
+                    "release_year": None,
+                }
+            ],
+            "旧剧": [
+                {
+                    "title_ref": "tmdb:tv:555666",
+                    "provider": "tmdb",
+                    "external_id": "555666",
+                    "media_type": "tv",
+                    "title": "旧剧",
+                    "release_year": 2025,
+                }
+            ],
+        },
+    )
+    engine._host_ops = host_ops
+
+    app = FastAPI()
+    member_router, admin_router = build_routers(engine, engine.settings)
+    app.include_router(member_router)
+    app.include_router(admin_router)
+
+    with TestClient(app) as client:
+        resp = client.post(
+            "/admin/repair-multiseason",
+            json={"merge_split_dirs": True, "trigger_scan": True},
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["ok"] is True
+        assert len(data["merged_dirs"]) == 2
+        assert len(data["updated_nfos"]) == 2
+        assert len(data["scans"]) == 1
+        assert data["scans"][0]["library_id"] == 10
+
+    # 验证旧版拆散目录已归并为一剧多季，旧目录已清理
+    unified = out_root / "旧剧 (2025)"
+    assert not old_s1.exists()
+    assert not old_s2.exists()
+    assert (unified / "Season 01" / "旧剧 - S01E01.mp4").read_bytes() == b"ep1-s1"
+    assert (unified / "Season 02" / "旧剧 - S02E01.mp4").read_bytes() == b"ep1-s2"
+    assert "<season>2</season>" in (unified / "Season 02" / "旧剧 - S02E01.nfo").read_text("utf-8")
+    assert (unified / "season02-poster.jpg").read_bytes() == FAKE_PNG_BYTES
+    assert read_tvshow_nfo_tmdb_id((unified / "tvshow.nfo").read_text("utf-8")) == 555666
+
+    # 验证魔神人生 tvshow.nfo 已无损补齐 tmdbid=339287
+    ms_nfo = (ms_dir / "tvshow.nfo").read_text("utf-8")
+    assert read_tvshow_nfo_tmdb_id(ms_nfo) == 339287
+    assert "叶秋本是拒北王失散的长子" in ms_nfo
+
+    # 验证触发了 library.scan.start
+    scan_calls = [args for op, args in host_ops.calls if op == "library.scan.start"]
+    assert len(scan_calls) == 1
+    assert set(scan_calls[0]["body"]["paths"]) == {str(unified), str(ms_dir)}
+

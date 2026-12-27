@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import re
+import xml.etree.ElementTree as ET
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -24,6 +25,9 @@ from xml.sax.saxutils import escape
 # 非法文件名字符（Windows/macOS/Linux 通用安全化）
 _ILLEGAL_NAME_RE = re.compile(r'[\\/:*?"<>|\x00-\x1f]+')
 _MULTI_SPACE_RE = re.compile(r"\s+")
+_NON_WORD_RE = re.compile(r"[^\w]+", re.UNICODE)
+_DIR_YEAR_SUFFIX_RE = re.compile(r"^(?P<name>.+?)\s*\((?P<year>(?:19|20)\d{2})\)\s*$")
+_TMDB_PIN_YEAR_TOLERANCE = 2
 
 # 季号识别（对齐 hongguo-web/server/src/util/season.js）
 _CN_DIGITS = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
@@ -89,6 +93,202 @@ def sanitize_filename(name: str, *, fallback: str = "未命名") -> str:
     if len(cleaned) > 60:
         cleaned = cleaned[:60].strip(" .")
     return cleaned or fallback
+
+
+def normalize_match_title(text: str) -> str:
+    """对齐 MovieClaw resolve.normalize_title：去标点空白与下划线后 casefold。"""
+    return _NON_WORD_RE.sub("", str(text or "")).replace("_", "").casefold()
+
+
+def split_show_dir_name(dir_name: str) -> tuple[str, int | None, int | None]:
+    """解析剧集目录名 → (基础剧名, 目录名自带季号或 None, 年份或 None)。
+
+    例：
+    - ``魔神人生 弃子问天 (2026)`` → ``("魔神人生 弃子问天", None, 2026)``
+    - ``万妖图录传第二季 (2026)`` → ``("万妖图录传", 2, 2026)``
+    """
+    raw = (dir_name or "").strip()
+    year: int | None = None
+    m_year = _DIR_YEAR_SUFFIX_RE.match(raw)
+    if m_year:
+        raw = m_year.group("name").strip()
+        year = int(m_year.group("year"))
+    # 检测目录名是否自带显式季后缀
+    for pattern in _SEASON_PATTERNS:
+        m = pattern.search(raw)
+        if not m:
+            continue
+        season = _parse_cn_number(m.group(1))
+        if season is not None and 1 <= season <= 99:
+            base = raw[: m.start()].strip(" ·:：-_")
+            if base:
+                return base, season, year
+    return raw, None, year
+
+
+def pick_tmdb_tv_id(
+    show_title: str, year: int | None, titles: list[dict[str, Any]]
+) -> int | None:
+    """从 MovieClaw search.titles 返回的 TMDB 候选中保守筛选精确匹配的 TV tmdb_id。
+
+    规则对齐 MovieClaw 扫描器（resolve.py / scan.py）：
+    1) 仅接受 TMDB 剧集（media_type == "tv" 或 title_ref 以 "tmdb:tv:" 开头）；
+    2) 标题或原名经标点归一后必须与 show_title 精确相等；
+    3) 双方均有年份时偏差须在 MovieClaw _PINNED_YEAR_TOLERANCE（±2 年）内，避免错挂同名老剧；
+    4) 仅在唯一收敛（或多候选中仅一条精确同年）时返回 tmdb_id，宁缺毋滥。
+    """
+    target = normalize_match_title(show_title)
+    if not target or not isinstance(titles, list):
+        return None
+
+    matched: list[tuple[int, int | None]] = []
+    seen_ids: set[int] = set()
+    for row in titles:
+        if not isinstance(row, dict):
+            continue
+        provider = str(row.get("provider") or "").lower()
+        title_ref = str(row.get("title_ref") or "").lower()
+        media_type = str(row.get("media_type") or row.get("kind") or "").lower()
+        if provider and provider != "tmdb":
+            continue
+        if media_type != "tv" and not title_ref.startswith("tmdb:tv:"):
+            continue
+
+        raw_id = row.get("external_id") or row.get("tmdb_id")
+        if not raw_id and title_ref.startswith("tmdb:tv:"):
+            raw_id = title_ref.split(":")[-1]
+        try:
+            tmdb_id = int(str(raw_id or "").strip())
+        except ValueError:
+            continue
+        if tmdb_id <= 0 or tmdb_id in seen_ids:
+            continue
+
+        names = {
+            normalize_match_title(str(row.get("title") or "")),
+            normalize_match_title(str(row.get("original_title") or "")),
+        } - {""}
+        if target not in names:
+            continue
+
+        cand_year: int | None = None
+        raw_year = row.get("release_year") if row.get("release_year") is not None else row.get("year")
+        if raw_year is not None:
+            try:
+                cand_year = int(raw_year)
+            except (ValueError, TypeError):
+                cand_year = None
+        if year is not None and cand_year is not None and abs(cand_year - year) > _TMDB_PIN_YEAR_TOLERANCE:
+            continue
+
+        seen_ids.add(tmdb_id)
+        matched.append((tmdb_id, cand_year))
+
+    if len(matched) == 1:
+        return matched[0][0]
+    if len(matched) > 1 and year is not None:
+        exact_year = [tid for tid, cy in matched if cy == year]
+        if len(exact_year) == 1:
+            return exact_year[0]
+    return None
+
+
+def read_tvshow_nfo_tmdb_id(nfo_xml: str) -> int | None:
+    """从 tvshow.nfo 读取已声明的 TMDB ID（对齐 MovieClaw nfo._read_tmdb_id）。"""
+    try:
+        root = ET.fromstring(nfo_xml.lstrip("\ufeff").strip())
+    except ET.ParseError:
+        return None
+    for node in root.findall("uniqueid"):
+        if (node.get("type") or "").lower() == "tmdb":
+            raw = (node.text or "").strip()
+            if raw.isdigit() and int(raw) > 0:
+                return int(raw)
+    raw = (root.findtext("tmdbid") or "").strip()
+    if raw.isdigit() and int(raw) > 0:
+        return int(raw)
+    return None
+
+
+def inject_tmdb_id_into_tvshow_nfo(nfo_xml: str, tmdb_id: int) -> tuple[str, bool]:
+    """在既有 tvshow.nfo 中无损补入 <tmdbid> 与 <uniqueid type="tmdb" default="true">。
+
+    保留原有剧情、分类、海报引用与 hongguo uniqueid；若已存在同值 TMDB 声明则返回 (原串, False)。
+    """
+    existing = read_tvshow_nfo_tmdb_id(nfo_xml)
+    if existing == tmdb_id:
+        return nfo_xml, False
+    if existing is not None and existing != tmdb_id:
+        # 已有不同 TMDB 声明（例如人工认领），不强行覆写
+        return nfo_xml, False
+
+    try:
+        root = ET.fromstring(nfo_xml.lstrip("\ufeff").strip())
+    except ET.ParseError:
+        return nfo_xml, False
+    if root.tag.lower() != "tvshow":
+        return nfo_xml, False
+
+    # 将原有 hongguo default="true" 降级为普通 uniqueid，让 tmdb 成为默认身份键
+    for node in root.findall("uniqueid"):
+        if node.get("default") == "true" and (node.get("type") or "").lower() != "tmdb":
+            node.attrib.pop("default", None)
+
+    tmdb_el = ET.Element("tmdbid")
+    tmdb_el.text = str(tmdb_id)
+    uid_el = ET.Element("uniqueid", {"type": "tmdb", "default": "true"})
+    uid_el.text = str(tmdb_id)
+
+    # 插到最后一个非 uniqueid 元素之后（风格整洁）
+    insert_at = len(list(root))
+    for idx, child in enumerate(list(root)):
+        if child.tag == "uniqueid":
+            insert_at = idx
+            break
+    root.insert(insert_at, tmdb_el)
+    root.insert(insert_at + 1, uid_el)
+    ET.indent(root, space="  ")
+    body = ET.tostring(root, encoding="unicode")
+    return f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n{body}\n', True
+
+
+def update_episode_nfo_season(
+    nfo_xml: str, *, show_title: str, season: int
+) -> tuple[str, bool]:
+    """迁移旧版分季目录时同步更新分集 .nfo 的 <season>/<localtitle>/<showtitle>。"""
+    try:
+        root = ET.fromstring(nfo_xml.lstrip("\ufeff").strip())
+    except ET.ParseError:
+        return nfo_xml, False
+    if root.tag.lower() != "episodedetails":
+        return nfo_xml, False
+
+    changed = False
+    for tag, value in (
+        ("localtitle", show_title),
+        ("showtitle", show_title),
+        ("season", str(season)),
+    ):
+        el = root.find(tag)
+        if el is None:
+            el = ET.SubElement(root, tag)
+            el.text = value
+            changed = True
+        elif (el.text or "").strip() != value:
+            el.text = value
+            changed = True
+
+    # 移除可能残留的旧版带集号 <title>（防止本地/临时识别污染剧名）
+    title_el = root.find("title")
+    if title_el is not None and re.search(r"第\s*\d+\s*集", title_el.text or ""):
+        root.remove(title_el)
+        changed = True
+
+    if not changed:
+        return nfo_xml, False
+    ET.indent(root, space="  ")
+    body = ET.tostring(root, encoding="unicode")
+    return f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n{body}\n', True
 
 
 def detect_image_ext(data: bytes) -> str | None:
@@ -220,6 +420,7 @@ class SeriesMetadata:
     status: str = ""
     episode_cnt: int = 0
     cover_url: str = ""
+    tmdb_id: int | None = None
     episodes: dict[int, EpisodeMeta] = field(default_factory=dict)
 
     @property
@@ -378,7 +579,12 @@ def render_tvshow_nfo(meta: SeriesMetadata, *, poster_filename: str | None = Non
     # 仅在真实海报落盘成功后写入本地引用，绝不留空引用
     if poster_filename:
         lines.append(f'  <thumb aspect="poster">{escape(poster_filename)}</thumb>')
-    lines.append(f'  <uniqueid type="hongguo" default="true">{escape(meta.series_id)}</uniqueid>')
+    if meta.tmdb_id is not None and meta.tmdb_id > 0:
+        lines.append(f"  <tmdbid>{meta.tmdb_id}</tmdbid>")
+        lines.append(f'  <uniqueid type="tmdb" default="true">{meta.tmdb_id}</uniqueid>')
+        lines.append(f'  <uniqueid type="hongguo">{escape(meta.series_id)}</uniqueid>')
+    else:
+        lines.append(f'  <uniqueid type="hongguo" default="true">{escape(meta.series_id)}</uniqueid>')
     lines.append("</tvshow>")
     return "\n".join(lines) + "\n"
 

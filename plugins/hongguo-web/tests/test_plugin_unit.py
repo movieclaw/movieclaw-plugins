@@ -231,7 +231,11 @@ def test_movieclaw_sdk_runner_describe_and_validate() -> None:
         "plugin-health",
         "host-ops",
     }
-    assert payload.get("permissions") == ["library.list"]
+    assert payload.get("permissions") == [
+        "library.list",
+        "search.titles",
+        "library.scan.start",
+    ]
     assert payload["config"] is not None
     cfg = payload["config"]
     props = cfg.get("properties") or (cfg.get("schema") or {}).get("properties") or {}

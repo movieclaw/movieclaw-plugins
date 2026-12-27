@@ -105,6 +105,12 @@ class RepairMetadataBody(BaseModel):
     show_dir: str | None = None
 
 
+class RepairMultiseasonBody(BaseModel):
+    show_dir: str | None = None
+    merge_split_dirs: bool = True
+    trigger_scan: bool = True
+
+
 class TranscodeStartBody(BaseModel):
     vid: str
 
@@ -805,6 +811,24 @@ def build_routers(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @admin.post(
+        "/admin/repair-multiseason",
+        operation_id=f"plugins.{PLUGIN_ID}.admin-repair-multiseason",
+        summary="合并旧版拆散的多季目录并为 tvshow.nfo 补齐 TMDB ID，触发媒体库重扫",
+    )
+    async def admin_repair_multiseason(
+        body: RepairMultiseasonBody | None = None,
+    ) -> dict[str, Any]:
+        req = body or RepairMultiseasonBody()
+        try:
+            return await engine.repair_multiseason_library(
+                show_dir_name=req.show_dir,
+                merge_split_dirs=req.merge_split_dirs,
+                trigger_scan=req.trigger_scan,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     return member, admin
 
 
@@ -812,7 +836,7 @@ def build_routers(
     PLUGIN_ID,
     title="红果短剧",
     inject=(PLUGIN_ROUTES, PLUGIN_DATA, PLUGIN_FILES, PLUGIN_HEALTH, HOST_OPS),
-    permissions=("library.list",),
+    permissions=("library.list", "search.titles", "library.scan.start"),
     config=Settings,
 )
 async def apply(ctx: Context) -> None:

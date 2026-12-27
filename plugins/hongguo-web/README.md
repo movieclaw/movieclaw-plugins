@@ -25,14 +25,14 @@
   - 下载目录不可写或未获授权时明确返回错误并上报 `download_dir` 降级健康，绝不静默落回插件私有目录。
 - **插件后端 API & 管理员接口**（`/api/v1/plugins/hongguo-web/*`）：
   - 成员区：`/health`、`/rank`、`/latest`、`/filters`、`/browse`、`/search`、`/episodes`、`/seasons`、`/play`、`/video_url`、`/stream`、`/prewarm`、`/img`、`/share/resolve`、`/download/dirs`、`/download/dir/check`、`/download/dir`、`/download/task`、`/download/seasons`、`/download/task/retry`、`/transcode/start`、`/transcode/status`；
-  - 管理员区：`/admin/status`、`/admin/restart`、`/admin/cache`、`/admin/repair-metadata`。
+  - 管理员区：`/admin/status`、`/admin/restart`、`/admin/cache`、`/admin/repair-metadata`、`/admin/repair-multiseason`。
 
 ## 架构、权限与环境要求
 
 - **运行时**：MovieClaw 独立进程 Python 插件（`runtime = "process"`），进程内托管内置零第三方依赖的 `hongguo-web` Node.js 引擎（仅监听 `127.0.0.1` 随机空闲端口）。
 - **契约与权限**：
   - `requires`：`plugin-routes`、`plugin-data`、`plugin-files`、`plugin-health`、`host-ops`（均 `^1.0`）；
-  - `permissions`：`operations = ["library.list"]`、`paths = [{ path = "library", mode = "rw" }, { path = "staging", mode = "rw" }]`、`network = true`（用于枚举可选媒体库目录并在隔离模式下将下载成品、海报与 NFO 写入用户选定的媒体库目录）。
+  - `permissions`：`operations = ["library.list", "search.titles", "library.scan.start"]`、`paths = [{ path = "library", mode = "rw" }, { path = "staging", mode = "rw" }]`、`network = true`（用于枚举可选媒体库目录、为 `tvshow.nfo` 精确补齐 TMDB 剧集 ID 以避免多季季数反证、在修复后触发增量扫描，并在隔离模式下写入下载成品、海报与 NFO）。
 - **运行环境**：需要 **Node.js >= 18**（MovieClaw 官方镜像已内置 `/usr/local/bin/node` v22）；无额外 PyPI 或 npm 第三方依赖。可选 FFmpeg 7.0+ 用于网页端播放极少数仅提供 ByteVC2 (VVC) 片源的高画质转码（CRF 18）。
 - **隔离模式兼容**：
   - 非隔离环境直写 `PLUGIN_FILES` 私有目录；

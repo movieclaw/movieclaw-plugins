@@ -33,8 +33,15 @@ from .media_meta import (
     build_series_metadata,
     detect_image_ext,
     infer_season_with_base,
+    inject_tmdb_id_into_tvshow_nfo,
+    normalize_match_title,
+    pick_tmdb_tv_id,
+    read_tvshow_nfo_tmdb_id,
     render_episode_nfo,
     render_tvshow_nfo,
+    sanitize_filename,
+    split_show_dir_name,
+    update_episode_nfo_season,
 )
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
@@ -47,6 +54,8 @@ DOWNLOAD_DIR_DATA_KEY = "download_dir_override"
 _NODE_MAJOR_RE = re.compile(r"^v?(\d+)\.")
 _RAW_EP_FILE_RE = re.compile(r"^第(\d+)集\.mp4$")
 _ORGANIZED_EP_RE = re.compile(r"S(\d{2})E(\d+)\.mp4$", re.IGNORECASE)
+_ORGANIZED_STEM_RE = re.compile(r"^(?P<prefix>.+?\s*-\s*)S(?P<season>\d{2})E(?P<ep>\d+)(?P<tail>.*)$", re.IGNORECASE)
+_SEASON_DIR_RE = re.compile(r"^Season\s+(\d{1,2})$", re.IGNORECASE)
 _MIN_NODE_MAJOR = 18
 
 _COMMON_NODE_CANDIDATES = (
@@ -197,6 +206,7 @@ class EngineManager:
         self._task_show_ready: set[str] = set()
         self._task_sync_locks: dict[str, asyncio.Lock] = {}
         self._download_watchers: dict[str, asyncio.Task[None]] = {}
+        self._tmdb_id_cache: dict[tuple[str, int | None], int | None] = {}
 
     @property
     def base_url(self) -> str:
@@ -992,6 +1002,190 @@ class EngineManager:
         await asyncio.to_thread(os.replace, tmp, dst)
         return dst
 
+    async def _read_output_bytes(self, rel_parts: tuple[str, ...]) -> bytes | None:
+        """统一读取目标下载目录中的文件字节（兼容直写与 PLUGIN_FILES）。"""
+        root = self._effective_output_root()
+        if root is None:
+            return None
+        target = root.joinpath(*rel_parts)
+        if self._use_files_api_for_output():
+            assert self._files is not None
+            try:
+                fp = await self._files.open(str(target), "rb")
+                try:
+                    return fp.read()
+                finally:
+                    fp.close()
+            except Exception:  # noqa: BLE001
+                return None
+        try:
+            return await asyncio.to_thread(target.read_bytes)
+        except OSError:
+            return None
+
+    async def _rename_output_path(
+        self, src_rel: tuple[str, ...], dst_rel: tuple[str, ...]
+    ) -> Path:
+        """统一移动/重命名目标下载目录中的文件（兼容直写与 PLUGIN_FILES）。"""
+        root = self._effective_output_root()
+        if root is None:
+            raise PermissionError(self.download_dir_error or "下载目录不可用")
+        src = root.joinpath(*src_rel)
+        dst = root.joinpath(*dst_rel)
+        if self._use_files_api_for_output():
+            assert self._files is not None
+            await self._files.makedirs(str(dst.parent))
+            await self._files.rename(str(src), str(dst))
+            return dst
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        await asyncio.to_thread(os.replace, src, dst)
+        return dst
+
+    async def _remove_output_path(self, rel_parts: tuple[str, ...]) -> bool:
+        """统一删除目标下载目录中的文件或空目录（兼容直写与 PLUGIN_FILES）。"""
+        root = self._effective_output_root()
+        if root is None:
+            return False
+        target = root.joinpath(*rel_parts)
+        if self._use_files_api_for_output():
+            assert self._files is not None
+            try:
+                await self._files.remove(str(target))
+                return True
+            except Exception:  # noqa: BLE001
+                return False
+        try:
+            if target.is_dir():
+                await asyncio.to_thread(target.rmdir)
+            elif target.exists():
+                await asyncio.to_thread(target.unlink)
+            else:
+                return False
+            return True
+        except OSError:
+            return False
+
+    async def resolve_tmdb_tv_id(
+        self, show_title: str, year: int | None = None
+    ) -> int | None:
+        """通过 MovieClaw 宿主 search.titles 保守查找精确匹配的 TMDB 剧集 ID。
+
+        原因：红果多季短剧/漫剧（如 7 季、11 季）在 TMDB 往往只录了第 1 季。
+        若 tvshow.nfo 缺少 <tmdbid>，MovieClaw 扫描器会对 Season 02+ 触发「季数反证」
+        并将后续季全部打入待识别清单，导致媒体库只显示第 1 季。
+        在 tvshow.nfo 精确写入 <tmdbid> 后，扫描器走 NFO 身份直通，所有季统一归入同一部剧。
+        """
+        title = (show_title or "").strip()
+        if not title or self._host_ops is None:
+            return None
+        cache_key = (normalize_match_title(title), year)
+        if cache_key in self._tmdb_id_cache:
+            return self._tmdb_id_cache[cache_key]
+
+        tmdb_id: int | None = None
+        try:
+            resp = await asyncio.wait_for(
+                self._host_ops.call(
+                    "search.titles",
+                    {"query": title, "provider": "tmdb", "save_history": False},
+                ),
+                timeout=10.0,
+            )
+            payload = resp.get("data") if isinstance(resp, dict) and "data" in resp else resp
+            titles = payload.get("titles") if isinstance(payload, dict) else None
+            if isinstance(titles, list):
+                tmdb_id = pick_tmdb_tv_id(title, year, titles)
+        except Exception as exc:  # noqa: BLE001
+            self._logger.debug("查询 MovieClaw TMDB 剧集 ID 跳过（%s）：%s", title, exc)
+            return None
+
+        if len(self._tmdb_id_cache) >= 256:
+            self._tmdb_id_cache.pop(next(iter(self._tmdb_id_cache)), None)
+        self._tmdb_id_cache[cache_key] = tmdb_id
+        return tmdb_id
+
+    async def _adopt_existing_show_dir(self, meta: SeriesMetadata) -> None:
+        """若下载根目录已存在同名剧集目录（如先下第 1 季 2025，后单下第 2 季 2026），自动复用该目录与 TMDB ID。"""
+        out_root = self._effective_output_root()
+        if out_root is None:
+            return
+        entries = await self._list_output_dir(out_root)
+        if not entries:
+            return
+        target_norm = normalize_match_title(meta.show_title)
+        if not target_norm:
+            return
+        candidates: list[tuple[int, str, int | None]] = []
+        for name in entries:
+            if name.startswith("."):
+                continue
+            base, dir_season, dir_year = split_show_dir_name(name)
+            if dir_season is not None:
+                continue
+            if normalize_match_title(base) != target_norm:
+                continue
+            sort_year = dir_year if dir_year is not None else 9999
+            candidates.append((sort_year, name, dir_year))
+        if not candidates:
+            return
+        candidates.sort(key=lambda item: (item[0], item[1]))
+        _, chosen_dir, chosen_year = candidates[0]
+        if chosen_year is not None:
+            meta.year = chosen_year
+        if meta.tmdb_id is None:
+            raw_nfo = await self._read_output_bytes((chosen_dir, "tvshow.nfo"))
+            if raw_nfo:
+                existing_tmdb = read_tvshow_nfo_tmdb_id(raw_nfo.decode("utf-8", errors="replace"))
+                if existing_tmdb is not None:
+                    meta.tmdb_id = existing_tmdb
+
+    async def _trigger_library_scan(self, target_paths: list[Path]) -> list[dict[str, Any]]:
+        """通知 MovieClaw 宿主对指定已变更的剧集目录做增量扫描（仅在授权可用时执行）。"""
+        if not target_paths or self._host_ops is None:
+            return []
+        try:
+            resp = await asyncio.wait_for(self._host_ops.call("library.list", {}), timeout=15.0)
+        except Exception as exc:  # noqa: BLE001
+            self._logger.debug("读取媒体库列表以触发扫描失败：%s", exc)
+            return []
+        libraries = resp.get("data") if isinstance(resp, dict) and "data" in resp else resp
+        if not isinstance(libraries, list):
+            return []
+
+        by_lib: dict[int, list[str]] = {}
+        for target in target_paths:
+            t_str = str(target).rstrip("/")
+            for lib in libraries:
+                if not isinstance(lib, dict) or lib.get("id") is None:
+                    continue
+                roots = lib.get("root_paths") or []
+                if lib.get("primary_root") and lib["primary_root"] not in roots:
+                    roots = [lib["primary_root"], *roots]
+                for r in roots:
+                    r_str = str(r or "").rstrip("/")
+                    if r_str and (t_str == r_str or t_str.startswith(r_str + "/")):
+                        lib_id = int(lib["id"])
+                        by_lib.setdefault(lib_id, [])
+                        if t_str not in by_lib[lib_id]:
+                            by_lib[lib_id].append(t_str)
+                        break
+
+        triggered: list[dict[str, Any]] = []
+        for lib_id, paths in by_lib.items():
+            try:
+                res = await asyncio.wait_for(
+                    self._host_ops.call(
+                        "library.scan.start",
+                        {"library_id": lib_id, "body": {"paths": paths}},
+                    ),
+                    timeout=20.0,
+                )
+                triggered.append({"library_id": lib_id, "paths": paths, "ok": True, "result": res})
+            except Exception as exc:  # noqa: BLE001
+                self._logger.warning("触发媒体库 %d 扫描失败（%s）：%s", lib_id, paths, exc)
+                triggered.append({"library_id": lib_id, "paths": paths, "ok": False, "error": str(exc)})
+        return triggered
+
     async def prepare_download_metadata(
         self,
         series_id: str,
@@ -1024,7 +1218,9 @@ class EngineManager:
             except (httpx.HTTPError, ValueError) as exc:
                 self._logger.warning("获取下载元数据 /episodes 失败（series_id=%s）：%s", sid, exc)
 
-        return build_series_metadata(sid or "unknown", episodes_payload=ep_payload, cached_hints=hints)
+        meta = build_series_metadata(sid or "unknown", episodes_payload=ep_payload, cached_hints=hints)
+        await self._adopt_existing_show_dir(meta)
+        return meta
 
     def register_download_task(self, task_id: str, meta: SeriesMetadata) -> None:
         tid = str(task_id or "").strip()
@@ -1069,17 +1265,19 @@ class EngineManager:
         return None
 
     async def _ensure_show_assets(self, task_id: str, meta: SeriesMetadata) -> str | None:
-        """为剧集目录落盘真实海报与 tvshow.nfo（海报取不到绝不写空文件或空引用）。"""
+        """为剧集目录落盘真实海报与 tvshow.nfo（含 TMDB ID 对齐，海报取不到绝不写空引用）。"""
         if task_id in self._task_show_ready:
             return self._task_poster_file.get(task_id)
 
+        out_root = self._effective_output_root()
         existing_entries: set[str] = set()
-        if meta.season > 1:
-            out_root = self._effective_output_root()
-            if out_root is not None:
-                existing_entries = set(await self._list_output_dir(out_root / meta.show_dir_name))
+        if out_root is not None:
+            existing_entries = set(await self._list_output_dir(out_root / meta.show_dir_name))
         has_existing_poster = any(name.startswith("poster.") for name in existing_entries)
         has_existing_tvshow = "tvshow.nfo" in existing_entries
+
+        if meta.tmdb_id is None:
+            meta.tmdb_id = await self.resolve_tmdb_tv_id(meta.show_title, meta.year)
 
         poster_filename: str | None = None
         poster = await self.fetch_poster_bytes(meta)
@@ -1105,6 +1303,20 @@ class EngineManager:
             if meta.season == 1 or not has_existing_tvshow:
                 nfo_xml = render_tvshow_nfo(meta, poster_filename=poster_filename).encode("utf-8")
                 await self._write_output_bytes((meta.show_dir_name, "tvshow.nfo"), nfo_xml)
+            elif meta.tmdb_id is not None:
+                # 若旧版先落盘了缺少 <tmdbid> 的 tvshow.nfo，下载后续季时自动原地补齐 <tmdbid>，
+                # 防止 MovieClaw 对 Season 02+ 触发「季数反证」而拆散多季。
+                existing_bytes = await self._read_output_bytes((meta.show_dir_name, "tvshow.nfo"))
+                if existing_bytes:
+                    updated_xml, changed = inject_tmdb_id_into_tvshow_nfo(
+                        existing_bytes.decode("utf-8", errors="replace"),
+                        meta.tmdb_id,
+                    )
+                    if changed:
+                        await self._write_output_bytes(
+                            (meta.show_dir_name, "tvshow.nfo"),
+                            updated_xml.encode("utf-8"),
+                        )
             self._task_poster_file[task_id] = poster_filename
             self._task_show_ready.add(task_id)
         except Exception as exc:  # noqa: BLE001
@@ -1158,6 +1370,8 @@ class EngineManager:
             raise ValueError(err or "下载目录不可用")
 
         meta = await self.prepare_download_metadata(series_id)
+        if meta.tmdb_id is None:
+            meta.tmdb_id = await self.resolve_tmdb_tv_id(meta.show_title, meta.year)
         target_show_dir_name = (show_dir_name or meta.show_dir_name).strip()
         show_path = out_root / target_show_dir_name
         show_entries = await self._list_output_dir(show_path)
@@ -1213,6 +1427,7 @@ class EngineManager:
             "ok": True,
             "series_id": meta.series_id,
             "show_title": meta.show_title,
+            "tmdb_id": meta.tmdb_id,
             "year": meta.year,
             "show_dir": str(show_path),
             "season_dir": str(season_path),
@@ -1224,6 +1439,198 @@ class EngineManager:
             "episode_min": ep_numbers[0] if ep_numbers else None,
             "episode_max": ep_numbers[-1] if ep_numbers else None,
             "show_dir_entries": await self._list_output_dir(show_path),
+        }
+
+    async def repair_multiseason_library(
+        self,
+        *,
+        show_dir_name: str | None = None,
+        merge_split_dirs: bool = True,
+        trigger_scan: bool = True,
+    ) -> dict[str, Any]:
+        """迁移整理旧版拆散的多季目录，并为既有剧集 tvshow.nfo 补齐精确 TMDB ID，使 MovieClaw 合并多季显示。"""
+        out_root, err = await self.resolve_output_download_dir()
+        if err is not None or out_root is None:
+            raise ValueError(err or "下载目录不可用")
+
+        top_entries = [
+            name for name in await self._list_output_dir(out_root) if not name.startswith(".")
+        ]
+        merged_dirs: list[dict[str, Any]] = []
+        updated_nfos: list[dict[str, Any]] = []
+        touched_paths: list[Path] = []
+
+        # 1) 合并旧版按季拆散的目录（如「剧名第一季 (2026)」+「剧名第二季 (2026)」，或「剧名 (2025)」+「剧名 (2026)」）
+        if merge_split_dirs and not show_dir_name:
+            groups: dict[str, list[tuple[str, str, int | None, int | None]]] = {}
+            for name in top_entries:
+                base, dir_season, dir_year = split_show_dir_name(name)
+                key = normalize_match_title(base)
+                if key:
+                    groups.setdefault(key, []).append((name, base, dir_season, dir_year))
+
+            for group_rows in groups.values():
+                if len(group_rows) < 2 and all(r[2] is None for r in group_rows):
+                    continue
+                # 选出规范目标目录：优先无季后缀、年份最早的目录
+                canonical_base = min(
+                    (r[1] for r in group_rows), key=lambda b: (len(b), b)
+                )
+                years = [r[3] for r in group_rows if r[3] is not None]
+                canonical_year = min(years) if years else None
+                safe_base = sanitize_filename(canonical_base)
+                canonical_dir = f"{safe_base} ({canonical_year})" if canonical_year else safe_base
+
+                for src_name, _, dir_season, _ in sorted(
+                    group_rows, key=lambda r: (r[2] or 0, r[3] or 9999, r[0])
+                ):
+                    if src_name == canonical_dir:
+                        continue
+                    src_entries = await self._list_output_dir(out_root / src_name)
+                    season_subdirs = [
+                        e for e in src_entries if _SEASON_DIR_RE.match(e)
+                    ]
+                    if not season_subdirs:
+                        continue
+
+                    moved_files = 0
+                    for s_dir in sorted(season_subdirs):
+                        m_s = _SEASON_DIR_RE.match(s_dir)
+                        assert m_s is not None
+                        orig_season = int(m_s.group(1))
+                        # 旧版「剧名第二季 (2026)/Season 01」应重映射为 Season 02
+                        target_season = (
+                            dir_season
+                            if (dir_season is not None and dir_season > 1 and orig_season == 1)
+                            else orig_season
+                        )
+                        target_s_dir = f"Season {target_season:02d}"
+                        existing_dst = set(
+                            await self._list_output_dir(out_root / canonical_dir / target_s_dir)
+                        )
+                        src_files = await self._list_output_dir(out_root / src_name / s_dir)
+                        for fname in src_files:
+                            dst_fname = fname
+                            m_stem = _ORGANIZED_STEM_RE.match(fname)
+                            if m_stem and (
+                                target_season != orig_season or dir_season is not None
+                            ):
+                                dst_fname = (
+                                    f"{safe_base} - S{target_season:02d}"
+                                    f"E{m_stem.group('ep')}{m_stem.group('tail')}"
+                                )
+                            if dst_fname in existing_dst:
+                                continue
+                            if dst_fname.lower().endswith(".nfo"):
+                                raw = await self._read_output_bytes((src_name, s_dir, fname))
+                                if raw is not None:
+                                    updated, _ = update_episode_nfo_season(
+                                        raw.decode("utf-8", errors="replace"),
+                                        show_title=canonical_base,
+                                        season=target_season,
+                                    )
+                                    await self._write_output_bytes(
+                                        (canonical_dir, target_s_dir, dst_fname),
+                                        updated.encode("utf-8"),
+                                    )
+                                    await self._remove_output_path((src_name, s_dir, fname))
+                                    moved_files += 1
+                                    continue
+                            await self._rename_output_path(
+                                (src_name, s_dir, fname),
+                                (canonical_dir, target_s_dir, dst_fname),
+                            )
+                            moved_files += 1
+
+                        if not await self._list_output_dir(out_root / src_name / s_dir):
+                            await self._remove_output_path((src_name, s_dir))
+
+                    # 搬运季海报、主海报与 tvshow.nfo（不覆盖目标已有文件）
+                    dst_top = set(await self._list_output_dir(out_root / canonical_dir))
+                    for entry in await self._list_output_dir(out_root / src_name):
+                        dst_entry = entry
+                        if (
+                            dir_season is not None
+                            and dir_season > 1
+                            and entry.lower().startswith("season01-poster.")
+                        ):
+                            ext = Path(entry).suffix
+                            dst_entry = f"season{dir_season:02d}-poster{ext}"
+                        if dst_entry not in dst_top and (
+                            entry == "tvshow.nfo"
+                            or entry.lower().startswith(("poster.", "season"))
+                        ):
+                            await self._rename_output_path(
+                                (src_name, entry), (canonical_dir, dst_entry)
+                            )
+                            dst_top.add(dst_entry)
+                        elif entry in ("tvshow.nfo",) or entry.lower().startswith(("poster.", "season")):
+                            await self._remove_output_path((src_name, entry))
+
+                    if not await self._list_output_dir(out_root / src_name):
+                        await self._remove_output_path((src_name,))
+
+                    if moved_files > 0:
+                        merged_dirs.append(
+                            {
+                                "from": src_name,
+                                "to": canonical_dir,
+                                "moved_files": moved_files,
+                            }
+                        )
+                        target_path = out_root / canonical_dir
+                        if target_path not in touched_paths:
+                            touched_paths.append(target_path)
+
+            # 合并后重新列举顶层目录
+            top_entries = [
+                name for name in await self._list_output_dir(out_root) if not name.startswith(".")
+            ]
+
+        # 2) 为既有剧集目录补齐 tvshow.nfo 的精确 <tmdbid>（消除多季季数反证）
+        target_dirs = [show_dir_name.strip()] if show_dir_name else top_entries
+        for dname in target_dirs:
+            dpath = out_root / dname
+            entries = await self._list_output_dir(dpath)
+            if "tvshow.nfo" not in entries:
+                continue
+            raw_nfo = await self._read_output_bytes((dname, "tvshow.nfo"))
+            if not raw_nfo:
+                continue
+            nfo_text = raw_nfo.decode("utf-8", errors="replace")
+            existing_tmdb = read_tvshow_nfo_tmdb_id(nfo_text)
+            if existing_tmdb is not None:
+                continue
+
+            season_dirs = sorted(e for e in entries if _SEASON_DIR_RE.match(e))
+            base, _, dir_year = split_show_dir_name(dname)
+            tmdb_id = await self.resolve_tmdb_tv_id(base, dir_year)
+            if tmdb_id is None:
+                continue
+            new_xml, changed = inject_tmdb_id_into_tvshow_nfo(nfo_text, tmdb_id)
+            if changed:
+                await self._write_output_bytes((dname, "tvshow.nfo"), new_xml.encode("utf-8"))
+                updated_nfos.append(
+                    {
+                        "show_dir": dname,
+                        "show_title": base,
+                        "tmdb_id": tmdb_id,
+                        "seasons": season_dirs,
+                    }
+                )
+                if dpath not in touched_paths:
+                    touched_paths.append(dpath)
+
+        scans: list[dict[str, Any]] = []
+        if trigger_scan and touched_paths:
+            scans = await self._trigger_library_scan(touched_paths)
+
+        return {
+            "ok": True,
+            "root": str(out_root),
+            "merged_dirs": merged_dirs,
+            "updated_nfos": updated_nfos,
+            "scans": scans,
         }
 
     async def start_seasons_download(
@@ -1269,6 +1676,7 @@ class EngineManager:
 
         candidate_years = [m.year for _, m in prepared if m.year is not None]
         unified_year = year if year is not None else (min(candidate_years) if candidate_years else None)
+        unified_tmdb = await self.resolve_tmdb_tv_id(unified_title, unified_year)
 
         used_seasons: set[int] = set()
         ordered: list[tuple[int, dict[str, Any], SeriesMetadata]] = []
@@ -1291,6 +1699,8 @@ class EngineManager:
             meta.season = season_num
             if unified_year is not None:
                 meta.year = unified_year
+            if unified_tmdb is not None and meta.tmdb_id is None:
+                meta.tmdb_id = unified_tmdb
             ordered.append((season_num, row, meta))
 
         ordered.sort(key=lambda pair: pair[0])
