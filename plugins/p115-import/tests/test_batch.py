@@ -66,8 +66,8 @@ def source_rows(rows):
 
 class BatchPure(unittest.TestCase):
     def test_chunks_are_bounded_and_keep_order(self):
-        self.assertEqual([len(x) for x in batch.chunks(list(range(121)))],[50,50,21])
-        self.assertEqual([x for part in batch.chunks(list(range(121))) for x in part],list(range(121)))
+        self.assertEqual([len(x) for x in batch.chunks(list(range(121)), 50)],[50,50,21])
+        self.assertEqual([x for part in batch.chunks(list(range(121)), 50) for x in part],list(range(121)))
     def test_duplicate_ids_are_rejected(self):
         with self.assertRaises(JobBlocked):batch.validate_rows([operation(1),operation(1)])
     def test_duplicate_names_same_source_rejected(self):
@@ -92,7 +92,7 @@ class BatchApi(unittest.IsolatedAsyncioTestCase):
         pan.open_json.assert_not_awaited()
     async def test_rename_rejects_large_batch_before_network(self):
         pan=api.Pan(base.Store());pan.web_json=AsyncMock()
-        with self.assertRaises(ValueError):await pan.rename_many([(str(i),f"{i}.mkv") for i in range(51)])
+        with self.assertRaises(ValueError):await pan.rename_many([(str(i),f"{i}.mkv") for i in range(api.RENAME_MAX+1)])
         pan.web_json.assert_not_awaited()
     async def test_rename_rejects_duplicate_ids_and_paths(self):
         pan=api.Pan(base.Store());pan.web_json=AsyncMock()
@@ -107,6 +107,27 @@ class BatchApi(unittest.IsolatedAsyncioTestCase):
     async def test_empty_rename_has_no_network(self):
         pan=api.Pan(base.Store());pan.web_json=AsyncMock()
         await pan.rename_many([]);pan.web_json.assert_not_awaited()
+
+    async def test_batch_rename_prefers_openapi_when_authorized(self):
+        pan=api.Pan(base.Store());pan._use_open=AsyncMock(return_value=True)
+        pan.open_json=AsyncMock();pan.web_json=AsyncMock()
+        await pan.rename_many([("1","a.mkv"),("2","b.mkv")])
+        self.assertEqual(pan.open_json.await_count,2)
+        pan.web_json.assert_not_awaited()
+
+    async def test_share_tree_listed_once_then_reused_from_cache(self):
+        # 同一分享在一次导入里被多个子任务反复索取，只应真正列举一次。
+        pan=api.Pan(base.Store());calls=[]
+        async def snap(share_code,receive_code,cid="0",offset=0,limit=1000):
+            calls.append((cid,offset))
+            if offset==0:
+                return {"data":{"count":1,"list":[{"fid":"1","n":"a.mkv","s":100,"fc":"1"}]}}
+            return {"data":{"count":1,"list":[]}}
+        pan.share_snap=snap
+        first=await pan.share_tree("sc","rc",max_files=8000)
+        second=await pan.share_tree("sc","rc",max_files=8000)
+        self.assertEqual(len(calls),1)
+        self.assertEqual([f.rel_path for f in second],["a.mkv"])
 
     async def test_http_transport_encodes_complete_names_and_existing_cookie(self):
         import httpx
@@ -145,10 +166,10 @@ class BatchOperations(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(pan.list_calls.count("source"),2)
         self.assertGreaterEqual(save.await_count,2)
         self.assertEqual(len(done.call_args.args[0]),40)
-    async def test_121_renames_split_50_50_21_without_parallelism(self):
-        pan,rows,context=self.setup_case(121)
+    async def test_301_renames_split_150_150_1_without_parallelism(self):
+        pan,rows,context=self.setup_case(301)
         await batch.renamed(pan,rows,context=context)
-        self.assertEqual([len(x) for x in pan.rename_calls],[50,50,21])
+        self.assertEqual([len(x) for x in pan.rename_calls],[150,150,1])
     async def test_already_correct_name_does_not_send_again(self):
         pan,rows,context=self.setup_case()
         pan.files["source"][0].name=rows[0]["name"]
@@ -272,16 +293,16 @@ class BatchOperations(unittest.IsolatedAsyncioTestCase):
 
 
     async def test_later_chunk_rechecks_collision_before_sending(self):
-        pan,rows,context=self.setup_case(51)
+        pan,rows,context=self.setup_case(151)
         original=pan.rename_many
         async def rename(pairs):
             await original(pairs)
             if len(pan.rename_calls)==1:
-                pan.files["source"].append(api.Entry("external","renamed-51.mkv",False,99))
+                pan.files["source"].append(api.Entry("external","renamed-151.mkv",False,99))
         pan.rename_many=rename
         with self.assertRaises(JobBlocked):await batch.renamed(pan,rows,context=context)
         self.assertEqual(len(pan.rename_calls),1)
-        self.assertEqual(len(pan.rename_calls[0]),50)
+        self.assertEqual(len(pan.rename_calls[0]),150)
 
 
 

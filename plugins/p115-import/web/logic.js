@@ -5,10 +5,11 @@
 
 const PHASE_LABELS = {
   recognize: "识别与库存检查",
-  dispatch: "已交接，排队转存",
+  dispatch: "已交接，排队整理",
   prepare: "准备暂存目录",
   submit: "提交网盘转存",
   cloud: "等待网盘放行",
+  stage_wait: "等待整批到齐",
   organize: "按模板归位",
   verify: "库存核验",
   index: "媒体库登记",
@@ -183,7 +184,8 @@ if (typeof module !== "undefined" && module.exports) Object.assign(module.export
 /* 设置工作台：只提交发生变化的字段，不触碰已保留的历史配置。 */
 function settingsChanges(original, current) {
   const previous = original || {}, now = current || {}, changes = {};
-  const keys = ["app_id", "login_app", "offline_enabled", "offline_retry", "dry_run"];
+  const keys = ["app_id", "login_app", "offline_enabled", "offline_retry", "dry_run", "api_speed", "auto_cleanup_old"];
+  if (now.api_speed !== undefined && !["conservative","balanced","fast"].includes(now.api_speed)) return {changes:{},error:"请选择有效的 OpenAPI 速度"};
   for (const key of keys) if (now[key] !== previous[key]) changes[key] = now[key];
   return { changes, error: "" };
 }
@@ -197,3 +199,21 @@ function settingsConnections(status, savedAppId, enteredAppId) {
   return { web: status.web_logged_in ? "connected" : "needs_login", open };
 }
 if (typeof module !== "undefined" && module.exports) Object.assign(module.exports, { settingsChanges, settingsConnections });
+
+function stageConnected(st) {
+  return !!(st.web_logged_in || st.file_ops === "openapi");
+}
+function stageView(st, admin) {
+  const ready = !!(stageConnected(st) && st.staging_ready);
+  if (!admin) return {ready, heading:"115 暂存目录", message:ready ? "" : "暂存目录尚未就绪，请联系管理员完成设置。"};
+  return {ready, heading:ready ? "115 暂存目录 · 已验证" : "首次使用：设置 115 暂存目录",
+    message:ready ? st.staging_path : st.staging_message || "请自行创建 115 暂存文件夹，并在下方验证路径。"};
+}
+if (typeof module !== "undefined" && module.exports) module.exports.stageView = stageView;
+function nightlyPrompt(preview,mode,expected) {
+  if (!['all','batches'].includes(mode) || !preview || preview.mode !== 'preview' || preview.scope !== mode ||
+      !preview.path || !expected || preview.dir_id !== expected || !Number.isInteger(preview.count) || preview.count<0) return '';
+  const scope = mode==='all' ? '所有子文件夹（含手动创建的）' : '名称符合 MC- 批次格式的子文件夹';
+  return `确认每日清理「${preview.path}」下${scope}？\n目前 ${preview.count} 个，今后新增的也适用。\n非空也移入 115 回收站，包括未入库的视频、字幕和其他文件；可能无法再续跑。现在不删除。`;
+}
+if (typeof module !== 'undefined' && module.exports) module.exports.nightlyPrompt=nightlyPrompt;

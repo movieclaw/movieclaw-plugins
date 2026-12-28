@@ -70,3 +70,19 @@ assert.equal(l.settingsConnections({open_api_authorized:true,open_api_app_id:'12
 assert.equal(l.settingsConnections({open_api_authorized:true,open_api_app_id:'888'},'123','123').open,'needs_auth');
 assert.equal(l.settingsConnections({open_api_authorized:false},'','').open,'unconfigured');
 console.log('设置变更与账号/授权状态正反例通过');
+assert.equal(l.stageView({web_logged_in:true,staging_ready:false},true).ready,false);
+assert(l.stageView({},true).message.includes('自行创建'));
+assert.equal(l.stageView({web_logged_in:true,staging_ready:true,staging_path:'云端/中转'},true).message,'云端/中转');
+assert(!l.stageView({staging_path:'私有路径',staging_message:'私有路径'},false).message.includes('私有路径'));
+assert.equal(l.stageView({file_ops:'openapi',web_logged_in:false,staging_ready:true},true).ready,true);
+assert.equal(l.stageView({file_ops:'none',web_logged_in:false,staging_ready:true},true).ready,false);
+const night={mode:'preview',scope:'all',path:'家/暂存',count:1,dir_id:'9876543210123456789'};
+assert(l.nightlyPrompt(night,'all',night.dir_id).includes('手动创建'));
+assert.equal(l.nightlyPrompt(night,'batches',night.dir_id),'');
+assert.equal(l.nightlyPrompt(night,'all','changed'),'');
+assert.equal(l.nightlyPrompt({...night,count:-1},'all',night.dir_id),'');
+for(const mode of ['fast','balanced','conservative']){
+ const prior={...cfg,api_speed:'balanced',auto_cleanup_old:true};
+ assert.deepEqual(l.settingsChanges(prior,{...prior,api_speed:mode}).changes, mode==='balanced'?{}:{api_speed:mode});
+}
+assert(l.settingsChanges(cfg,{...cfg,api_speed:'unsafe'}).error);

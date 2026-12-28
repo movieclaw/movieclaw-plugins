@@ -6,7 +6,7 @@
   <title>115 转存</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=0.6.2">
+  <link rel="stylesheet" href="style.css?v=0.8.3">
 </head>
 <body>
   <header class="page-header">
@@ -15,7 +15,7 @@
         <h1>115 转存</h1>
         <details id="authcard" class="connection"><summary><span class="spinner"></span>连接中</summary></details>
       </div>
-      <p class="subtitle">粘贴链接，自动识别并存入媒体库。</p>
+      <p class="subtitle">提交后先整批暂存，到齐后视频和匹配的外挂字幕一并整理。未匹配的文件保留在暂存。</p>
     </div>
     <a class="header-link admin-only" href="/tasks" target="_top">任务中心 ↗</a>
   </header>
@@ -29,7 +29,7 @@
         <div class="login-grid">
           <section class="login-card" aria-labelledby="login-web-heading">
             <div class="login-card-head"><h2 id="login-web-heading">115 账号</h2><span id="login-web-badge" class="login-badge">检查中</span></div>
-            <p id="login-web-detail" class="small muted">用于转存分享链接和文件改名。</p>
+            <p id="login-web-detail" class="small muted">接收分享和读取分享清单需要扫码；其他文件操作优先使用 OpenAPI。</p>
             <label class="settings-field" for="setting-login_app">扫码登录端<select id="setting-login_app" aria-describedby="login-app-help"></select></label>
             <p id="login-app-help" class="small muted">请选择其他工具未使用的登录端，避免互相踢下线。</p>
             <button id="login-web-start" type="button">扫码登录</button>
@@ -37,7 +37,7 @@
           </section>
           <section class="login-card" aria-labelledby="login-open-heading">
             <div class="login-card-head"><h2 id="login-open-heading">开放平台</h2><span id="login-open-badge" class="login-badge">检查中</span></div>
-            <p id="login-open-detail" class="small muted">授权后可使用官方接口管理文件。</p>
+            <p id="login-open-detail" class="small muted">授权后优先通过官方接口整理文件，电驴和磁力需此授权。</p>
             <label class="settings-field" for="setting-app_id">AppID<input id="setting-app_id" inputmode="numeric" pattern="[0-9]{0,20}" maxlength="20" autocomplete="off" aria-describedby="open-app-help"></label>
             <p id="open-app-help" class="small muted">填写或修改 AppID 后，请先保存再扫码授权。</p>
             <button id="login-open-start" type="button">扫码授权</button>
@@ -45,7 +45,15 @@
           </section>
         </div>
         <details class="settings-advanced" id="settings-advanced">
-          <summary><span>更多设置</span><span class="small muted">云下载和预演</span></summary>
+          <summary><span>更多设置</span><span class="small muted">速度、云下载和预演</span></summary>
+          <label class="settings-field" for="setting-api_speed">OpenAPI 请求速度（读 / 写最小间隔）
+            <select id="setting-api_speed" aria-describedby="speed-help">
+              <option value="conservative">保守 · 0.3 / 0.3 秒</option>
+              <option value="balanced" selected>平衡 · 0.2 / 0.3 秒（推荐）</option>
+              <option value="fast">高速 · 0.1 / 0.2 秒</option>
+            </select>
+          </label>
+          <p class="small muted" id="speed-help">仅作用于本插件。高速更容易触发限流；遇限流自动降速，安全验证时暂停。网页接口不提速。</p>
           <div class="settings-options">
             <label class="settings-option"><span><b>允许电驴 / 磁力</b><small>通过 115 云下载，可能消耗离线配额。</small></span><input type="checkbox" id="setting-offline_enabled"></label>
             <label class="settings-option"><span><b>云下载失败后自动重试</b><small>失败后再尝试一次。</small></span><input type="checkbox" id="setting-offline_retry"></label>
@@ -59,6 +67,19 @@
       </form>
     </div>
   </details>
+
+  <section id="stage-box" class="login-card stage-box" aria-labelledby="stage-heading" hidden>
+    <div class="login-card-head"><h2 id="stage-heading">设置 115 暂存目录</h2>
+      <button class="ghost small" type="button" id="stage-edit" hidden>更改目录</button></div>
+    <p id="stage-message" role="status" aria-live="polite" class="small muted"></p>
+    <form id="stage-form" hidden>
+      <p id="stage-help">请先在 115 网盘自行创建一个专用文件夹，例如「影视基地/暂存」。已有独立文件夹可直接使用，不必重复创建。</p>
+      <p class="small muted">请使用与媒体库相同的 115 账号，目录不能与媒体库重叠。填写从网盘根目录开始的路径，不需要目录编号。插件只在其中创建批次子目录。</p>
+      <div class="row"><label class="settings-field grow" for="stage-path">网盘目录路径<input id="stage-path" placeholder="例如：影视基地/暂存" maxlength="1024" autocomplete="off" aria-describedby="stage-help" required></label>
+      <button type="submit" id="stage-save" class="primary">验证并保存</button>
+      <button type="button" id="stage-cancel" class="ghost" hidden>取消</button></div>
+    </form>
+  </section>
 
   <section class="composer" aria-labelledby="composer-heading">
     <div class="composer-top"><h2 id="composer-heading">添加链接</h2><span class="small">115 · 磁力 · 电驴</span></div>
@@ -97,6 +118,15 @@
   <details class="maintenance admin-only" id="maintenance">
     <summary>维护工具</summary>
     <div class="maintenance-body">
+      <h2>统一暂存 · 每日清理</h2>
+      <p class="small muted" id="night-current" role="status">正在读取设置…</p>
+      <p class="small warn">默认每日 03:00，时间可在「设置 → 定时任务」修改。非空文件夹也移入 115 回收站，包括未入库视频与字幕。保留暂存根和根下散文件。导入忙时跳过。</p>
+      <div class="row">
+        <label for="night-mode">清理范围</label>
+        <select id="night-mode"><option value="off">关闭</option><option value="batches">仅 MC- 批次文件夹</option><option value="all">所有子文件夹（包括手动创建）</option></select>
+        <button id="night-save" type="button">核对并保存</button>
+      </div>
+      <h2>旧版媒体库暂存</h2>
       <div class="row">
         <select id="cleanup-lib" aria-label="要检查暂存目录的媒体库"></select>
         <button id="btn-cleanup-check">检查暂存</button>
@@ -128,8 +158,8 @@
   </dialog>
   <div class="toast" id="toast" role="status"></div>
 
-  <script src="logic.js?v=0.6.2"></script>
-  <script src="view.js?v=0.6.2"></script>
+  <script src="logic.js?v=0.8.3"></script>
+  <script src="view.js?v=0.8.3"></script>
   <script>
   (function () {
     "use strict";
@@ -183,13 +213,90 @@
       return payload;
     }
 
+    let stageReady = false, stageEditing = false, stageBusy = false, stageStatus = {}, statusSeq = 0;
+    function showStage(st) {
+      stageStatus = st;
+      const view = stageView(st, isAdmin);
+      stageReady = view.ready;
+      $("stage-box").hidden = !isAdmin && view.ready;
+      $("stage-heading").textContent = view.heading;
+      if (!stageEditing) {
+        $("stage-message").textContent = view.message;
+        $("stage-message").className = view.ready ? "small muted" : "small warn";
+        $("stage-path").value = isAdmin ? (st.staging_path || "") : "";
+      }
+      $("stage-form").hidden = !isAdmin || (view.ready && !stageEditing);
+      $("stage-edit").hidden = !isAdmin || !view.ready || stageEditing;
+      $("stage-cancel").hidden = !stageEditing || !view.ready;
+      $("stage-save").disabled = stageBusy || !stageConnected(st);
+      syncButtons();
+    }
+    $("stage-edit").onclick = () => { stageEditing = true; showStage(stageStatus); $("stage-path").focus(); };
+    $("stage-cancel").onclick = () => { stageEditing = false; showStage(stageStatus); };
+    $("stage-path").addEventListener("input", () => { stageEditing = true; syncButtons(); });
+    $("stage-form").onsubmit = async (event) => {
+      event.preventDefault();
+      if (!isAdmin || stageBusy || !stageConnected(stageStatus)) return;
+      stageBusy = stageEditing = true;
+      statusSeq++;
+      $("stage-path").disabled = $("stage-save").disabled = $("stage-cancel").disabled = true;
+      $("stage-message").textContent = "正在核对网盘路径和媒体库位置…";
+      syncButtons();
+      try {
+        const result = await api(BASE + "/staging", {body:{path:$("stage-path").value.trim()}});
+        if (!result.staging_ready) throw new Error(result.message || "目录未通过验证");
+        stageEditing = false;
+        showStage({...stageStatus, ...result});
+        renderNight(result.nightly_cleanup);
+        toast("暂存目录已验证并保存");
+      } catch (err) {
+        $("stage-message").textContent = err.message;
+        $("stage-message").className = "small err";
+      } finally {
+        stageBusy = false;
+        $("stage-path").disabled = $("stage-save").disabled = $("stage-cancel").disabled = false;
+        syncButtons();
+      }
+    };
+
+    function renderNight(policy) {
+      if (!isAdmin) return;
+      const label = {all:"所有子文件夹", batches:"仅 MC- 批次文件夹", off:"关闭"};
+      $("night-current").textContent = "当前策略：" + (label[policy?.mode] || label.off);
+      if (document.activeElement !== $("night-mode")) $("night-mode").value = policy?.mode || "off";
+    }
+    $("night-save").onclick = async () => {
+      if (!isAdmin || $("night-save").disabled) return;
+      const mode = $("night-mode").value;
+      $("night-save").disabled = true;
+      try {
+        const url = BASE + "/staging/nightly";
+        const preview = await api(url, {body:{mode}});
+        let result = preview;
+        if (mode !== "off") {
+          const prompt = nightlyPrompt(preview, mode, stageStatus.staging_id);
+          if (!prompt) throw new Error("目录或清理范围已变化，请刷新并重试");
+          if (!confirm(prompt)) return;
+          result = await api(url, {body:{mode,yes:true,expected_dir_id:preview.dir_id}});
+        }
+        renderNight(result);
+        toast(result.message || "清理策略已保存");
+      } catch (err) { toast(err.message, 6500); }
+      finally { $("night-save").disabled = false; }
+    };
+
     /* ---------------- 登录状态 ---------------- */
     async function loadStatus() {
+      if (stageBusy) return;
+      const seq = ++statusSeq;
       try {
         const st = await api(base + (isAdmin ? "/status" : "/member/status"));
-        const need = !st.web_logged_in || st.file_ops === "none";
+        if (seq !== statusSeq) return;
+        showStage(st);
+        renderNight(st.nightly_cleanup);
+        const need = !stageConnected(st);
         const state = need ? "err" : st.dry_run ? "warn" : "ok";
-        const label = need ? "需要登录" : st.dry_run ? "仅预演" : "已连接";
+        const label = need ? "需要登录" : st.dry_run ? "仅预演" : !st.web_logged_in ? "仅云下载" : "已连接";
         const account = st.account ? '<span class="muted">' + esc(st.account) + '</span>' : '';
         $("authcard").innerHTML = '<summary><span class="dot ' + state + '"></span>'
           + '<span class="' + state + '">' + label + '</span></summary>'
@@ -202,6 +309,8 @@
         if (need) $("authcard").open = true;
 
       } catch (err) {
+        if (seq !== statusSeq) return;
+        showStage({staging_message:"暂存状态读取失败，请刷新页面"});
         $("authcard").innerHTML = '<summary><span class="dot err"></span>连接异常</summary>'
           + '<div class="connection-panel small">' + esc(err.message) + '</div>';
       }
@@ -315,14 +424,15 @@
     const box = $("linkbox");
     function syncButtons() {
       const state = submitState(box.value, false);
-      const disabled = state.disabled || submitting;
+      const disabled = state.disabled || submitting || !stageReady || stageEditing;
+      if ($("pv-submit") && previewPlan) $("pv-submit").disabled = disabled || !(previewPlan._chosen || ["ready", "mixed"].includes(previewPlan.status));
       $("btn-submit").disabled = disabled;
-      $("btn-preview").disabled = disabled;
-      $("input-hint").textContent = submitting ? "正在提交，请稍候…" : state.hint;
+      $("btn-preview").disabled = state.disabled || submitting;
+      $("input-hint").textContent = submitting ? "正在提交，请稍候…" : (state.kind === "link" && disabled ? "请先完成暂存目录设置，仍可只读预演。" : state.hint);
       $("input-hint").className = submitting ? "busy" : state.kind === "link" ? "ready" : "";
       $("btn-submit").classList.toggle("is-ready", !disabled);
       $("btn-submit").setAttribute("aria-disabled", String(disabled));
-      $("btn-submit").title = state.kind === "link" ? "链接已识别，点击提交到后台入库" : "请先粘贴有效链接";
+      $("btn-submit").title = (!stageReady || stageEditing) ? "请先完成暂存目录设置" : state.kind === "link" ? "链接已识别，点击提交到后台入库" : "请先粘贴有效链接";
     }
     function inputChanged() {
       submitVersion++;
@@ -347,7 +457,7 @@
 
     async function submit(preview) {
       const text = box.value.trim();
-      if (!text || submitting) return;
+      if (!text || submitting || (!preview && (!stageReady || stageEditing))) return;
       submitting = true;
       const version = ++submitVersion;
       syncButtons();
@@ -366,7 +476,7 @@
         box.value = "";
         setChosenTitle(null);
         syncButtons();
-        toast(result.message || "已提交，后台开始识别与转存");
+        toast(result.message || "已提交，后台开始整批暂存");
         loadBoard();
       } catch (err) {
         toast((preview ? "预演失败：" : "提交失败：") + err.message, 6500);
@@ -384,7 +494,7 @@
         + '<button class="ghost chip" id="pv-close">收起</button></div>');
       parts.push('<div style="margin-top:6px">' + esc(plan.message || message || "") + "</div>");
       if (plan.status === "mixed" && plan.plans && plan.plans.length) {
-        parts.push('<div class="small muted" style="margin-top:8px">提交后将按作品分别转存：</div>');
+        parts.push('<div class="small muted" style="margin-top:8px">整批暂存到齐后将按作品分别整理：</div>');
         parts.push("<div class='small' style='margin-top:4px'>" + plan.plans.map((p) =>
           '<div class="row"><span class="grow">' + esc(p.title || ("TMDB " + p.tmdb_id))
           + (p.year ? "（" + esc(p.year) + "）" : "") + '</span><span class="muted">'
@@ -392,7 +502,7 @@
       }
       const items = (plan.items || []).filter((i) => i.action === "replace");
       if (items.length) {
-        parts.push('<div class="small muted" style="margin-top:8px">将转存 ' + items.length + " 个文件"
+        parts.push('<div class="small muted" style="margin-top:8px">预计归位 ' + items.length + " 个文件"
           + (plan.library_name ? " → " + esc(plan.library_name) : "") + "</div>");
         parts.push("<div class='small' style='margin-top:4px'>" + items.slice(0, 12).map((i) =>
           '<div class="row"><span class="grow">' + esc(i.file_name || i.share_path) + "</span>"
@@ -415,7 +525,7 @@
       }
       const ready = plan.status === "ready" || plan.status === "mixed";
       const nothing = plan.status === "nothing_to_do";
-      const maySubmit = ready || !!plan._chosen;
+      const maySubmit = stageReady && !stageEditing && (ready || !!plan._chosen);
       parts.push('<div class="row" style="margin-top:10px">'
         + '<button class="primary" id="pv-submit"' + (maySubmit ? "" : " disabled") + ">确认提交</button>"
         + (nothing ? '<span class="small muted">库里已有更大或相同的版本，无需转存</span>' : "")
@@ -429,7 +539,7 @@
     }
 
     async function confirmSubmit() {
-      if (submitting) return;
+      if (submitting || !stageReady || stageEditing) return;
       submitting = true;
       syncButtons();
       const body = { link: box.value.trim(), yes: true, notify: isAdmin };
@@ -709,7 +819,7 @@
       document.body.classList.toggle("member-view", memberView);
       if (memberView) {
         document.querySelectorAll(".admin-only, #settings-panel, #maintenance, #cleanup-old-dialog").forEach((el) => { el.hidden = true; });
-        document.querySelector(".subtitle").textContent = "粘贴链接，自动识别并存入媒体库。共享队列中的片名和进度对成员可见。";
+        document.querySelector(".subtitle").textContent = "提交后先整批暂存，到齐后视频和匹配的外挂字幕一并整理。未匹配的文件保留在暂存。共享队列中的片名和进度对成员可见。";
         $("notify-box").checked = false;
       }
       loadStatus(); loadBoard();
@@ -734,6 +844,6 @@
     });
   })();
   </script>
-  <script src="settings.js?v=0.6.2"></script>
+  <script src="settings.js?v=0.8.3"></script>
 </body>
 </html>

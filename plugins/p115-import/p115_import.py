@@ -1,11 +1,11 @@
 """115 分享转存入库：扫码登录 115，把分享里的片子按媒体库规则转存、改名、放进对应库目录。
 
-两条链路（批量异名改名使用网页接口）：
+两条链路（优先 OpenAPI）：
 - 登录：扫码拿网页 Cookie（**转存必须用它**，115 开放平台没有转存接口）；
-- 文件操作：批量异名改名走网页接口；建目录、移动等有授权时优先走官方 OpenAPI。
+- 文件操作：有授权时建目录、改名、移动等优先走官方 OpenAPI。
 
-流程：识别（走 MovieClaw 自己的 TMDB 收敛与媒体库路由）→ 和库里已有的同集文件比体积
-（只保留最大的那份）→ 转存进库网盘目录下的隐藏暂存目录 → 按命名模板改名 → 移进正式目录 →
+新任务：整批存到管理员验证的暂存目录 → 到齐核对 → 依据网盘实际目录识别、分库、比体积 → 批量改名归位。
+预演保持只读；升级前的任务沿用原检查点。
 媒体库逐文件核验新文件后，默认保留旧版本待单独确认；开启「自动清理洗版旧文件」后按同一安全条件自动清理。一个分享包含多部作品时按作品拆分成独立任务。
 
 对外命令（插件路由自动成为 mclaw 命令）：
@@ -24,7 +24,7 @@ import re
 import time
 import uuid
 import xml.etree.ElementTree as ET
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import HTMLResponse
@@ -51,6 +51,10 @@ import p115flow as flow
 import p115batch as batch
 import p115requests as requests
 import p115probe as probe
+import p115stage as stage
+import p115night as night
+from p115night import NightSettings
+import p115subs as sidecars
 import p115links as links
 import p115board as board
 import p115repair as repair
@@ -61,21 +65,26 @@ from p115compat import cloud_scan_body, library_languages, naming_title
 from p115storage import ChunkedStore
 
 PLUGIN_ID = "p115-import"
-VERSION = "0.6.2"
+VERSION = "0.8.4"
 JOB_TRANSFER = "p115-import:transfer"
 #: 库网盘目录下的暂存目录名（点开头，媒体库扫描会跳过它）
 STAGING_DIR = ".p115-import"
 #: 一次最多处理多少个视频（防手滑把整库塞进来）
-MAX_FILES = 400
-SUBTITLE_EXTS = (".srt", ".ass", ".ssa", ".vtt", ".sub", ".sup")
+#: 旧版误设的「单部作品 400 个文件」限制已取消；只保留清单完整性及账号安全限制。
+
+MAX_SHARE_FILES = 8000
+SUBTITLE_EXTS = sidecars.EXTS
 
 
 class Settings(BaseModel):
+    api_speed: Literal['conservative','balanced','fast'] = Field(
+        'balanced', title='OpenAPI 请求速度',
+        description='保守、平衡、高速三档，遇到限流自动减速；仅影响本插件，不调整媒体库扫描速率。')
     app_id: str = Field(
         "",
         pattern=r"^\d{0,20}$",
         title="115 开放平台 AppID",
-        description="在 115 开放平台申请到的 AppID。填了并完成授权后，建目录/单项改名/移动/删除优先走官方 OpenAPI；批量异名改名使用已扫码的网页接口。留空则文件操作走网页接口。",
+        description="在 115 开放平台申请到的 AppID。填了并完成授权后，目录统计、建目录、改名、移动、删除优先走官方 OpenAPI；分享接收与分享清单仍需扫码登录。留空则文件操作走网页接口。",
     )
     login_app: str = Field(
         "Apple TV 端",
@@ -154,6 +163,8 @@ class SettingsManager:
                 "values": self.serialize(self.current), "secrets_set": []}
 
     async def update(self, changes):
+        if 'api_speed' in changes and changes['api_speed'] not in ('conservative','balanced','fast'):
+            raise ValueError('请选择保守、平衡或高速模式')
         unknown = set(changes) - set(Settings.model_fields)
         if unknown:
             raise ValueError("包含未知设置项")
@@ -202,7 +213,7 @@ _submit_lock = None
 
 def get_pan(ctx, store):
     # 运行时共用连接池/令牌刷新锁，避免同账号并发刷新和每次请求重新握手。
-    return _pan if _pan is not None else api.Pan(store, lambda: (ctx.config.app_id or "").strip())
+    return _pan if _pan is not None else api.Pan(store, lambda: (ctx.config.app_id or "").strip(),lambda:ctx.config.api_speed)
 
 
 def _fmt_size(value):
@@ -308,7 +319,7 @@ _LOGIN_PAGE = """<!doctype html>
   <div class="status ok" id="donemsg"></div>
 </div>
 <h1 style="font-size:17px;margin-top:38px">开放平台授权（可选）</h1>
-<p class="hint">填了 AppID 才需要：授权后建目录 / 单项改名 / 移动 / 删除优先走官方 OpenAPI；<b>转存与批量异名改名走扫码那套网页接口</b>（115 开放平台没有转存接口）。</p>
+<p class="hint">填了 AppID 才需要：授权后建目录 / 改名 / 移动 / 删除优先走官方 OpenAPI；<b>分享接收和分享清单使用扫码网页接口</b>（115 开放平台没有转存接口）。</p>
 <div id="opensection" hidden>
   <button id="goopen">授权开放平台（AppID <span id="appidtext"></span>）</button>
   <div class="card" id="opencard" hidden>
@@ -767,7 +778,8 @@ async def _recognize_input(ctx, ops, share_title, paths, body):
         raise HTTPException(status_code=503, detail="本体名称解析器尚未就绪")
     try:
         await _core_parser.ensure()
-        evidence = await asyncio.to_thread(recognition.collect_evidence, share_title, paths, body)
+        # 参数仅为兼容旧调用保留；调用者传入的页面标题也一律不参与识别。
+        evidence = await asyncio.to_thread(recognition.collect_evidence, "", paths, body)
         result = await recognition.recognize(ops, evidence, body)
         if getattr(body, "member_access", False):
             result["member_access"] = True
@@ -777,7 +789,7 @@ async def _recognize_input(ctx, ops, share_title, paths, body):
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail="尚未批准读取本体名称识别模型，请在插件权限中确认只读模型目录") from exc
     except OpsError as exc:
-        raise HTTPException(status_code=502, detail=f"MovieClaw 作品识别暂时失败：{exc.message}；未执行转存") from exc
+        raise HTTPException(status_code=502, detail=f"MovieClaw 作品识别暂时失败：{exc.message}；未执行归位") from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return evidence, result
@@ -825,12 +837,15 @@ def _mixed_preview(meta, videos, resolved):
         "kind": resolved.get("kind"),
         "share_title": meta.get("title") or "",
         "plans": plans,
+        "pending_works": resolved.get("pending_works") or [],
         "candidates": [],
         "recognition": resolved.get("recognition") or [],
-        "message": f"识别出 {len(plans)} 部不同作品，将分别转存：" + "、".join(
+        "message": f"识别出 {len(plans)} 部不同作品，到齐后将分别整理：" + "、".join(
             f"《{plan['title']}》{('（' + str(plan['year']) + '）') if plan.get('year') else ''}"
             f"（{plan['file_count']} 个文件，{_fmt_size(plan['total_bytes'])}）"
-            for plan in plans),
+            for plan in plans)
+            + (f"；另有 {len(resolved.get('pending_works') or [])} 个目录待确认，保留暂存"
+               if resolved.get("pending_works") else ""),
     }
 
 
@@ -869,7 +884,7 @@ async def build_plan(ctx, body) -> dict:
     try:
         meta, tree = await asyncio.gather(
             pan.share_meta(share_code, receive_code),
-            pan.share_tree(share_code, receive_code, max_files=MAX_FILES * 8),
+            pan.share_tree(share_code, receive_code, max_files=MAX_SHARE_FILES),
         )
     except api.ShareLocked as exc:
         raise HTTPException(status_code=400, detail=exc.message) from exc
@@ -884,6 +899,11 @@ async def build_plan(ctx, body) -> dict:
             raise HTTPException(status_code=400,detail=exc.message) from exc
         raise HTTPException(status_code=502,detail=exc.message) from exc
 
+    return await plan_tree(ctx, ops, body, meta, tree, share_code, receive_code)
+
+
+async def plan_tree(ctx, ops, body, meta, tree, share_code, receive_code):
+    """旧版预演与新版实际落地清单共用同一识别、分库、命名和择优逻辑。"""
     videos = [
         f for f in tree
         if not f.is_dir and naming.is_video(f.name) and not naming.is_sample(f.name)
@@ -895,15 +915,7 @@ async def build_plan(ctx, body) -> dict:
         videos = [video for video in videos if (video.rel_path or video.name) in wanted]
         if not videos:
             raise HTTPException(status_code=400, detail="拆分后的文件不在这个分享里，请重新提交")
-    if len(videos) > MAX_FILES:
-        raise HTTPException(
-            status_code=400,
-            detail=f"这个分享有 {len(videos)} 个视频，超过单次上限 {MAX_FILES} 个；请一次只给我一部片（或一季）",
-        )
-
-    evidence, resolved = await _recognize_input(
-        ctx, ops, meta.get("title") or "", [v.rel_path or v.name for v in videos], body,
-    )
+    evidence, resolved = await _recognize_input(ctx, ops, meta.get("title") or "", [v.rel_path or v.name for v in videos], body)
     if resolved.get("status") == "mixed":
         return _mixed_preview(meta, videos, resolved)
     kind = resolved.get("kind") or evidence["kind"]
@@ -932,6 +944,8 @@ async def build_plan(ctx, body) -> dict:
     base.naming_context = target.get("naming_context") or {}
     base.naming_title = target.get("naming_title") or base.title
     base.naming_languages = target.get("naming_languages") or []
+    # 115 页面标题仅展示，不进入季集仲裁。
+    base.share_title = ""
     base.staging_dir_name = f"{STAGING_DIR}/share-{share_code}-{flow.digest([base.kind,base.tmdb_id,base.library_id])[:10]}"
     paths = [v.rel_path or v.name for v in videos]
     if base.kind == "tv":
@@ -944,19 +958,13 @@ async def build_plan(ctx, body) -> dict:
         if not row.get("missing"):
             old_by_unit.setdefault(key, []).append(row)
 
-    # 视频同名字幕（同一目录下、名字前缀一致）
-    subs_by_video: dict[str, list[str]] = {}
-    for sub in tree:
-        if sub.is_dir or not _is_subtitle(sub.name):
-            continue
-        parent = sub.rel_path.rpartition("/")[0]
-        stem = os.path.splitext(sub.name)[0]
-        for video in videos:
-            vparent = video.rel_path.rpartition("/")[0]
-            vstem = os.path.splitext(video.name)[0]
-            if parent == vparent and (stem == vstem or stem.startswith(vstem + ".")):
-                subs_by_video.setdefault(video.rel_path, []).append(sub.rel_path)
-                break
+    # 使用整棵目录树匹配，不能只看拆分后剩下的影片，否则歧义字幕会被多部作品认领。
+    memo = meta.get('memo', {})
+    if 'subtitles' not in memo:
+        memo['subtitles'] = await asyncio.to_thread(sidecars.find, tree)
+        memo['file_ids'] = {f.rel_path or f.name: f.share_id for f in tree if not f.is_dir}
+    subs_by_video, unassigned = memo['subtitles']
+    file_ids = memo['file_ids']
 
     total_new = 0
     total_old = 0
@@ -970,12 +978,13 @@ async def build_plan(ctx, body) -> dict:
         entry = _plan_entry(
             dict(target, templates=target["templates"]),
             rel_path=video.rel_path, size=video.size, name=video.name,
-            share_id=video.share_id, subs=subs_by_video.get(video.rel_path, []),
+            share_id=video.share_id, subs=subs_by_video.get(video.rel_path or video.name, {}),
             old_rows=old, unit=tuple(unit),
         )
         if entry is not None:
             entry["sha1"] = video.sha1
-            entry["sub_ids"] = [s.share_id for s in tree if s.rel_path in entry.get("subs",[])]
+            entry["sub_ids"] = [file_ids[path] for path in entry["subs"]]
+            entry["sub_suffixes"] = subs_by_video.get(video.rel_path or video.name, {})
         if entry is None:
             base.skipped.append({
                 "file": video.rel_path,
@@ -990,10 +999,7 @@ async def build_plan(ctx, body) -> dict:
             continue
         total_new += entry["size"]
         base.receive_ids.append(entry["share_id"])
-        for path in entry["subs"]:
-            match = next((item for item in tree if item.rel_path == path), None)
-            if match is not None:
-                base.receive_ids.append(match.share_id)
+        base.receive_ids.extend(entry["sub_ids"])
         for row in old:
             if row["file_id"] is None:
                 continue
@@ -1026,7 +1032,15 @@ async def build_plan(ctx, body) -> dict:
         base.status = "nothing_to_do" if have_existing else "ambiguous"
         base.message = (f"《{base.title}》没有需要转存的文件：库里已有的都更大或一样大"
                         if have_existing else "作品已识别，但季集或文件落点不能确定，未转存，请补充季集信息")
-    return base.model_dump()
+    result = base.model_dump()
+    count = sum(len(it["subs"]) for it in base.items if it["action"] == "replace")
+    result["subtitle_count"] = count
+    result["subtitle_unmatched"] = unassigned
+    if count:
+        result["message"] += f"；随视频整理 {count} 个外挂字幕"
+    if unassigned:
+        result["message"] += f"；本批 {len(unassigned)} 个字幕归属不明，保留在暂存"
+    return result
 
 
 def _offline_from_checkpoint(item: dict) -> api.OfflineItem:
@@ -1037,8 +1051,7 @@ def _offline_from_checkpoint(item: dict) -> api.OfflineItem:
 
 async def _offline_plan(ctx, pan, ops, items: list, body) -> dict:
     """电驴 / 磁力：先按链接自带的名字与体积算，能判断"库里更大"就不消耗离线配额。"""
-    if len(items) > MAX_FILES:
-        raise HTTPException(status_code=400, detail=f"一次最多 {MAX_FILES} 个链接")
+    # 一次多个离线链接按官方每批 115 条提交，不再由插件用 400 条总数拦截。
     if not await pan.open_login():
         raise HTTPException(
             status_code=409,
@@ -1057,7 +1070,7 @@ async def _offline_plan(ctx, pan, ops, items: list, body) -> dict:
     base = Plan(
         share_code="",
         receive_code="",
-        share_title=guessed,
+        share_title="",
         share_user="云下载",
         kind=kind,
         title=resolved.get("title") or body.title or "",
@@ -1313,6 +1326,10 @@ async def _open_status(ctx, login_id, wait_seconds=0):
 # ---------------------------------------------------------------------- 插件本体
 
 
+class StagingBody(BaseModel):
+    path: str = Field(min_length=1, max_length=1024, description="已在 115 自行创建的独立文件夹路径，例如：影视基地/暂存")
+
+
 class PlanBody(BaseModel):
     link: str = Field(
         description="115 分享链接（…/s/xxx?password=1234 或「分享码-提取码」），"
@@ -1337,7 +1354,7 @@ class ApplyBody(PlanBody):
 
 class RecognizeBody(BaseModel):
     share_title: str = Field("", max_length=1000, description="分享原始标题（可为空）")
-    paths: list[str] = Field(min_length=1, max_length=MAX_FILES, description="分享内原始视频相对路径列表，只识别，不转存")
+    paths: list[str] = Field(min_length=1, description="分享内原始视频相对路径列表，只识别，不转存；数量不设插件旧上限")
     kind: str | None = Field(None, description="movie / tv；不给则从目录和文件推导")
     title: str | None = Field(None, max_length=100, description="可选的用户确认片名")
     year: int | None = Field(None, ge=1888, le=2100, description="可选年份")
@@ -1422,7 +1439,7 @@ async def apply(ctx: Context) -> None:
     ctx = SettingsContext(ctx, manager)
     _core_parser = recognition.CoreParser(ctx.use(PLUGIN_FILES).scoped(ctx), ctx.logger)
     ctx.effect(_core_parser.close)
-    _pan=api.Pan(store,lambda:(ctx.config.app_id or "").strip())
+    _pan=api.Pan(store,lambda:(ctx.config.app_id or "").strip(),lambda:ctx.config.api_speed)
     ctx.effect(_pan.close)
     _submit_lock=asyncio.Lock()
     routes = ctx.use(PLUGIN_ROUTES)
@@ -1439,7 +1456,7 @@ async def apply(ctx: Context) -> None:
 
     probing = probe.OfflineProbe(ctx, _pan, ops, store, rebuild_offline)
     runner=requests.RequestRunner(ctx,store,jobs,ops,plan_body=PlanBody,build_plan=build_plan,
-        push=push_notification,probe=probing,dispatch_lock=_submit_lock)
+        push=push_notification,probe=probing,dispatch_lock=_submit_lock,pan=_pan)
 
     async def handler(context: JobContext, data: dict) -> dict:
         plan = await store.get(data["plan_ref"],default=None) if data.get("plan_ref") else data.get("plan")
@@ -1540,7 +1557,7 @@ async def apply(ctx: Context) -> None:
             await flow.wait_scan(ops,started["job_id"],context,deadline=600)
             detail=await ops.call("library.items.get",{"library_id":plan["library_id"],"media_item_id":data["media_item_id"]})
             cloud_paths={(r.get("cloud") or {}).get("remote_path") for r in detail.get("files",[]) if not r.get("missing")}
-            if any(r["canonical_path"] not in cloud_paths for r in rows):
+            if any(r["canonical_path"] not in cloud_paths for r in rows if not r.get("subtitle")):
                 raise JobRetry("远端已还原，媒体库展示路径尚未同步，稍后重查",delay_seconds=30)
             stale=[r["id"] for r in detail.get("files",[]) if " - p115-" in r.get("file_name","")]
             return {"status":"done","title":plan["title"],"media_item_id":data["media_item_id"],
@@ -1573,6 +1590,23 @@ async def apply(ctx: Context) -> None:
         cleanup_old_handler,frozenset({1}),title="清理明确确认的115旧文件"))
 
     router = APIRouter()
+    nightly = night.register(ctx,_pan,ops,store,_submit_lock,router)
+
+    @router.post("/staging", operation_id=f"plugins.{PLUGIN_ID}.staging.bind",
+                 summary="验证并保存管理员自行创建的 115 暂存目录，不创建网盘文件夹")
+    async def bind_staging(body: StagingBody):
+        try:
+            async with _submit_lock:
+                old_binding = await store.get(stage.BINDING,default=None)
+                binding = await stage.bind(_pan, ops, store, body.path)
+                if binding != old_binding:
+                    await store.set(night.POLICY,{},secret=True)
+        except JobBlocked as exc:
+            raise HTTPException(409, detail=exc.message) from exc
+        except (api.ApiError, OpsError) as exc:
+            raise HTTPException(502, detail="无法核对网盘或媒体库目录，请检查登录和网络，未更改暂存设置") from exc
+        return {"staging_ready": True, "staging_path": binding["path"], "staging_id": binding["ids"][-1],
+                "staging_message": "暂存目录已验证并保存", "nightly_cleanup":await nightly.settings()}
 
     @router.get("/settings", operation_id=f"plugins.{PLUGIN_ID}.settings.show",
                 summary="115 转存工作台设置")
@@ -1608,7 +1642,7 @@ async def apply(ctx: Context) -> None:
         web = await pan.web_login()
         openapi = await pan.open_login()
         name = ""
-        if web:
+        if web or openapi:
             try:
                 name = await pan.account_name()
             except api.ApiError:
@@ -1616,15 +1650,25 @@ async def apply(ctx: Context) -> None:
         return {
             "plugin": PLUGIN_ID,
             "version": VERSION,
+            "nightly_cleanup": await nightly.settings(),
+            "openapi_speed": _pan.pacer.view(),
+            **(await stage.status(pan, store, bool(web or openapi))), "stage_first": True,
             "cloud_scoped_scan": True,
             "scan_polling": "adaptive-short-query",
             "old_file_cleanup": "auto-after-verify" if bool(ctx.config.auto_cleanup_old) else "explicit-preview-confirmation",
             "recognition_backend": "movieclaw_enrich + dl.resolve-target",
             "flow_backend": "MovieClaw 持久化任务 + 原生命名/批次季集 + 扫描/台账验收",
             "connection_pool": True,
-            "rename_backend": "web-batch",
-            "move_backend": "openapi-batch" if openapi else "web-batch",
+            "rename_backend": "openapi-per-file" if openapi else ("web-batch" if web else "none"),
+            "staging_inventory": "openapi-stats-flat-verified" if openapi else "web-tree",
+            "offline_batch_limit": api.OFFLINE_LIMIT,
+            "scan_group_max_paths": flow.fast.MAX_PATHS,
+            "share_backend": "web" if web else "needs-login",
+            "move_backend": "openapi-batch" if openapi else ("web-batch" if web else "none"),
             "batch_size": batch.BATCH_SIZE,
+            "max_resolve_calls": recognition.MAX_RESOLVE_CALLS,
+            "work_file_limit": None,
+            "max_share_files": MAX_SHARE_FILES,
             "recognition_model_loaded": bool(_core_parser and _core_parser.ready),
             "recognition_model_directory": recognition.MODEL_DIRECTORY,
             "web_logged_in": bool(web),
@@ -1727,18 +1771,13 @@ async def apply(ctx: Context) -> None:
         return await preview_plan(ctx, body)
 
     @router.post("/apply", operation_id=f"plugins.{PLUGIN_ID}.apply",
-                 summary="提交链接到可靠后台任务：识别→转存→本体扫描→库存核验（无 yes 仅预演）")
+                 summary="提交链接：整批暂存→到齐识别→改名归位→扫描核验（无 yes 仅预演）")
     async def apply_now(body: ApplyBody):
         if not body.yes:
             return {"status":"preview","plan":await preview_plan(ctx,body),
                     "message":"这是预演，没有执行转存；加 --yes 提交后台任务"}
-        batches=links.split_inputs(body.link)
-        submitted=[]
-        for link in batches:
-            submitted.append(await requests.submit(ctx,store,jobs,ops,body.model_copy(update={"link":link}),
-                user="system-notify" if body.notify else "",lock=_submit_lock))
-        return submitted[0] if len(submitted)==1 else {"status":"started","requests":submitted,
-                  "message":f"已持久化接收 {len(submitted)} 批链接，各批独立处理"}
+        return await requests.submit(ctx, store, jobs, ops, body,
+            user="system-notify" if body.notify else "", lock=_submit_lock)
 
     @router.get("/board", operation_id=f"plugins.{PLUGIN_ID}.board",
                 summary="入库看板：收件箱 / 正在处理 / 最近完成 / 需要处理（不含链接原文与提取码）")
@@ -1826,7 +1865,7 @@ async def apply(ctx: Context) -> None:
         ) if value}
         if not chosen:
             try:
-                restarted = await ops.call("jobs.retry", {"job_id": body.job_id})
+                restarted = await ops.call("jobs.retry", {"job_id": state.get("id") or body.job_id})
             except OpsError as exc:
                 raise HTTPException(409, detail=exc.message) from exc
             actual = restarted.get("job") or restarted
@@ -1853,6 +1892,18 @@ async def apply(ctx: Context) -> None:
             body_in = body_in.model_copy(update={"member_access": True,
                 "visible_library_ids": list(raw.get("visible_library_ids") or [])})
         saved = await store.get("request-state:" + ref, default={}) or {}
+        if raw.get("stage_sources") or raw.get("stage_key"):
+            if saved.get("placement_started") or saved.get("transfer_job_id") or saved.get("parts") or state.get("job_type") != requests.JOB:
+                raise HTTPException(409, "任务已交接，请从对应子任务原地重试，不要重新指定整批作品")
+            if len(raw.get("stage_sources") or []) > 1:
+                raise HTTPException(409, "请先等整批到齐，再为单个整理任务指定作品")
+            await store.set("input:" + ref, {**raw, **chosen}, secret=True)
+            saved.pop("plan", None)
+            await store.set("request-state:" + ref, saved, secret=True)
+            restarted = await ops.call("jobs.retry", {"job_id": body.job_id})
+            job = restarted.get("job") or restarted
+            return {"status": "started", "job_id": job.get("id") or body.job_id, "job_created": False,
+                    "message": "已补充作品信息，继续核对原暂存批次"}
         if saved.get("probe"):
             # 已云下载的匿名磁力要在原暂存批次里补作品线索，不能换一批重复提交。
             # 已经交接过的转存任务也必须先修正计划引用；否则子任务会丢失请求编号，
@@ -2063,6 +2114,7 @@ async def apply(ctx: Context) -> None:
             "file_ops": "openapi" if openapi else ("web" if web else "none"),
             "dry_run": bool(ctx.config.dry_run),
             "offline_enabled": bool(ctx.config.offline_enabled),
+            "staging_ready": bool((web or openapi) and await store.get(stage.BINDING, default=None)),
             "members_shared_queue": True,
         }
 
@@ -2088,7 +2140,7 @@ async def apply(ctx: Context) -> None:
                 result = await store.get("request-result:" + ref, default={}) or {}
                 job["result"] = {key: result.get(key) for key in (
                     "title", "request_ref", "status", "message", "library_id", "library_name",
-                    "media_item_id", "inventory_verified") if result.get(key) is not None}
+                    "media_item_id", "inventory_verified", "subtitle_count", "subtitle_pending", "subtitle_unmatched") if result.get(key) is not None}
             visible.append(job)
         feed = board.build_feed(visible)
         # 服务端再裁剪一遍：即使宿主任务字段增加，也不把输入、内部计划或删除信息带给成员。
@@ -2096,7 +2148,7 @@ async def apply(ctx: Context) -> None:
             feed[group] = [{key: row.get(key) for key in (
                 "job_id", "job_type", "ref", "title", "status", "phase", "phase_label",
                 "message", "percent", "current", "total", "library_name", "library_id",
-                "media_item_id", "inventory_verified", "created_at", "updated_at", "finished_at",
+                "media_item_id", "inventory_verified", "subtitle_count", "subtitle_pending_count", "created_at", "updated_at", "finished_at",
                 "candidates")} for row in feed[group]]
         return feed
 
@@ -2113,14 +2165,12 @@ async def apply(ctx: Context) -> None:
             return {"status": "preview", "plan": board.member_plan_view(await preview_plan(
                 ctx, body.model_copy(update={"member_access": True, "visible_library_ids": await member_library_ids()}))),
                     "message": "这是预演，没有执行转存"}
-        submitted = []
-        for link in links.split_inputs(body.link):
-            submitted.append(await requests.submit(
-                ctx, store, jobs, ops, body.model_copy(update={"link": link, "notify": False, "member_access": True, "visible_library_ids": await member_library_ids()}),
-                user="member", lock=_submit_lock))
-        return submitted[0] if len(submitted) == 1 else {
-            "status": "started", "requests": submitted,
-            "message": f"已持久化接收 {len(submitted)} 批链接，各批独立处理"}
+        visible = await member_library_ids()
+        if not visible:
+            raise HTTPException(403, "没有可用的成员共享媒体库")
+        return await requests.submit(ctx, store, jobs, ops, body.model_copy(update={
+            "notify": False, "member_access": True, "visible_library_ids": visible}),
+            user="member", lock=_submit_lock)
 
     @member_router.post("/member/resume", operation_id=f"plugins.{PLUGIN_ID}.member.resume",
                         summary="成员为共享队列中失败的任务确认作品，或从检查点续跑")

@@ -4,7 +4,7 @@
   const BASE = "/api/v1/plugins/p115-import";
   const SETTINGS = BASE + "/settings";
   const $ = (id) => document.getElementById(id);
-  const fields = ["app_id", "login_app", "offline_enabled", "offline_retry", "dry_run", "auto_cleanup_old"];
+  const fields = ["api_speed", "app_id", "login_app", "offline_enabled", "offline_retry", "dry_run", "auto_cleanup_old"];
   const switches = new Set(["offline_enabled", "offline_retry", "dry_run", "auto_cleanup_old"]);
   let original = null;
   let originalView = null;
@@ -50,7 +50,7 @@
     renderConnection();
   }
   function populate(view) {
-    const values = view.values || {};
+    const values = {api_speed:"balanced",auto_cleanup_old:false,...(view.values || {})};
     original = { ...values };
     originalView = view;
     const select = $("setting-login_app");
@@ -77,12 +77,12 @@
     web.textContent = webLabels[state.web];
     web.className = "login-badge " + (state.web === "connected" ? "is-good" : state.web === "needs_login" ? "is-warn" : "");
     $("login-web-detail").textContent = state.web === "connected" && connection.account
-      ? "当前账号：" + connection.account : "用于转存分享链接和文件改名。";
+      ? "当前账号：" + connection.account : "接收分享和读取分享清单需要扫码；其他文件操作优先使用 OpenAPI。";
     $("login-web-start").textContent = state.web === "connected" ? "重新扫码" : "扫码登录";
     open.textContent = openLabels[state.open];
     open.className = "login-badge " + (state.open === "authorized" ? "is-good" : state.open === "unknown" ? "" : "is-warn");
     $("login-open-detail").textContent = state.open === "authorized" ? "官方接口已授权，可用于文件操作。"
-      : state.open === "unsaved" ? "AppID 已修改，保存后再扫码授权。" : "授权后可使用官方接口管理文件。";
+      : state.open === "unsaved" ? "AppID 已修改，保存后再扫码授权。" : "授权后优先通过官方接口整理文件，电驴和磁力需此授权。";
     $("login-open-start").textContent = state.open === "authorized" ? "重新授权" : "扫码授权";
   }
   async function refreshConnection() {

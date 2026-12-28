@@ -246,3 +246,9 @@ body.member-view .admin-only,
 body.member-view #settings-panel,
 body.member-view #maintenance,
 body.member-view #cleanup-old-dialog { display: none !important; }
+
+.stage-box { margin-bottom: 18px; overflow-wrap: anywhere; }
+.stage-box form > p { margin-top: 8px; }
+.stage-box .row { align-items: flex-end; }
+.stage-box .settings-field { min-width: min(100%, 220px); }
+.stage-box input { border: 1px solid var(--line); background: var(--soft); border-radius: 8px; padding: 7px 10px; }

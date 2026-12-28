@@ -1,7 +1,7 @@
 """批量网络操作、逐文件验收。回执不等于成功；只补做仍未确认的文件。
 
-批次50是本插件的保守分块，不声称是115接口的服务端上限。所有批次顺序执行，
-保持现有账号限速。状态保存和归位记账由调用方传入，不触碰宿主数据库。
+批次150是本插件的单次分块（`BATCH_SIZE`，保守值，不声称是 115 接口的服务端上限）。
+所有批次仍顺序执行，保持现有账号限速。状态保存和归位记账由调用方传入，不触碰宿主数据库。
 """
 from collections import defaultdict
 
@@ -9,7 +9,7 @@ from movieclaw_sdk.jobs import JobBlocked, JobRetry
 
 import p115api as api
 
-BATCH_SIZE = 50
+BATCH_SIZE = 150
 
 
 def chunks(rows, size=BATCH_SIZE):

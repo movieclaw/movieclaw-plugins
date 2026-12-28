@@ -33,6 +33,7 @@ class Migration(unittest.IsolatedAsyncioTestCase):
     def active(self):
         values = {key: value for key, value in self.legacy().items() if not key.startswith("wecom_")}
         values["auto_cleanup_old"] = False
+        values["api_speed"] = "balanced"
         return values
 
     def assert_no_retired_fields(self, cfg):

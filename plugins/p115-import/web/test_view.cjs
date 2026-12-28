@@ -87,6 +87,7 @@ const context=vm.createContext({document,window:{addEventListener(){}},console,
     let data={};
     if(url==='/api/v1/auth/me')data={role:'admin'};
     if(url.endsWith('/status'))data={web_logged_in:true,file_ops:'openapi',account:'测试账号',notification_delivery:'system'};
+    if(url.endsWith('/staging'))data={staging_ready:true,staging_path:body.path};
     if(url.includes('/board?'))data=mocks.feed;
     if(url==='/api/v1/search/titles')data={titles:mocks.titles,providers:[{provider:'tmdb',success:true}]};
     if(url.endsWith('/apply'))data={message:'已接收'};
@@ -103,6 +104,19 @@ async function main(){
   vm.runInContext(script,context);
   await flush();
   assert($('authcard').innerHTML.includes('已连接'));
+  assert.equal($('stage-form').hidden,false);
+  assert(html.includes('自行创建一个专用文件夹'));
+  $('linkbox').value='https://115.com/s/test';$('linkbox').events.input();
+  assert.equal($('btn-submit').disabled,true);
+  assert.equal($('btn-preview').disabled,false);
+  $('stage-path').value='影音/收件箱';$('stage-path').events.input();
+  await $('stage-form').onsubmit({preventDefault(){}});
+  assert.equal($('stage-message').textContent,'影音/收件箱');
+  assert.equal($('stage-form').hidden,true);
+  assert.equal($('btn-submit').disabled,false);
+  $('stage-edit').onclick();assert.equal($('btn-submit').disabled,true);
+  $('stage-cancel').onclick();assert.equal($('btn-submit').disabled,false);
+  $('linkbox').value='';$('linkbox').events.input();
   assert(!/wecom|企业微信|企微|最近收件/i.test($('authcard').innerHTML),'账号状态不再渲染退役入口');
   assert($('task-list').innerHTML.includes('暂无进行中的任务'));
   assert(!$('task-list').innerHTML.includes('候选剧'));
@@ -202,3 +216,5 @@ async function main(){
   console.log('工作台：分类/折叠/搜索/取消/恢复/精确清理预览与拒绝确认/确认提交/隐藏暂停与可见恢复模拟交互全部通过');
 }
 main().catch(err=>{console.error(err);process.exitCode=1;});
+
+assert.equal(v.taskCaption({inventory_verified:true,subtitle_count:2,subtitle_pending_count:1}),'已核验入库 · 2 个字幕已归位 · 1 个字幕待核对');

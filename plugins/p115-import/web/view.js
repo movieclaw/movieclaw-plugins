@@ -35,7 +35,9 @@ function taskLabel(row) {
 }
 function taskCaption(row) {
   if (row.status === "cancelled") return "文件与续跑记录保留";
-  if (row.inventory_verified) return [row.library_name, "已核验入库"].filter(Boolean).join(" · ");
+  if (row.inventory_verified) return [row.library_name, "已核验入库",
+    Number(row.subtitle_count) > 0 ? `${Number(row.subtitle_count)} 个字幕已归位` : "",
+    Number(row.subtitle_pending_count) > 0 ? `${Number(row.subtitle_pending_count)} 个字幕待核对` : ""].filter(Boolean).join(" · ");
   if (row.status === "succeeded") return row.message || "处理完成";
   if (row.status === "blocked" && uiFn("canChooseTitle")(row)) return "需要确认作品后继续";
   return row.message || row.library_name || "等待后台处理";

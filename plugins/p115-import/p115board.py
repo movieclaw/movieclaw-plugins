@@ -18,12 +18,13 @@ PROBLEM = ("failed", "blocked", "cancelled")
 
 #: 阶段标识 → 展示文字；认不出的原样返回
 PHASES = {
-    "recognize": "读取分享、识别与库存检查",
-    "dispatch": "已交接，排队转存",
+    "recognize": "识别与库存检查",
+    "dispatch": "已交接，排队整理",
     "queued": "排队中",
     "prepare": "准备暂存目录",
-    "submit": "先云下载到暂存区",
+    "submit": "提交网盘暂存",
     "cloud": "等待网盘放行文件",
+    "stage_wait": "等待整批到齐",
     "organize": "按命名模板归位",
     "verify": "库存核验",
     "index": "媒体库登记",
@@ -103,6 +104,8 @@ def row_of(job):
         "media_item_id": result.get("media_item_id"),
         "library_id": result.get("library_id"),
         "inventory_verified": bool(result.get("inventory_verified")),
+        "subtitle_count": int(result.get('subtitle_count') or 0),
+        "subtitle_pending_count": len(result.get('subtitle_pending') or []) + len(result.get('subtitle_unmatched') or []),
         "pending_delete_count":len(result.get("pending_delete") or []),
         "scan_scope":result.get("scan_scope") or [],
         "transfer_job_id": str(result.get("transfer_job_id") or ""),
