@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "generated_at": "2026-12-28T04:59:11Z",
+  "generated_at": "2026-12-28T05:00:38Z",
   "signed": true,
   "key_id": "catalog-1",
   "repository": "https://github.com/movieclaw/movieclaw-plugins",
@@ -3970,9 +3970,74 @@
       "deprecated": null,
       "feedback_url": "https://github.com/o1xhack/movieclaw-trakt/issues/new",
       "downloads": 30,
-      "latest": "0.5.3",
-      "latest_stable": "0.5.3",
+      "latest": "0.6.1",
+      "latest_stable": "0.6.1",
       "versions": [
+        {
+          "version": "0.6.1",
+          "prerelease": false,
+          "released_at": "2026-12-28T05:00:38Z",
+          "yanked": null,
+          "notes": "- Record finished rewatches again. MovieClaw sends a completion only when a title turns from unwatched to watched, so 0.6.0 never added a rewatch to Trakt, including the first MovieClaw viewing of a title that automatic import had already marked watched. The plugin now confirms a rewatch in MovieClaw's own viewing catalog, under the member's completion rule, and adds it once. Unfinished rewatches still add nothing.\n- Check the catalog later when it is unavailable or a rewatch ends without a stop event.\n- Document every sync rule, its deduplication key and its tests in `docs/sync-rules.zh-CN.md`.\n",
+          "changelog_url": "https://github.com/movieclaw/movieclaw-plugins/releases/tag/trakt-sync-v0.6.1",
+          "source_url": "https://github.com/movieclaw/movieclaw-plugins/tree/trakt-sync-v0.6.1/plugins/trakt-sync",
+          "readme": {
+            "url": "https://raw.githubusercontent.com/movieclaw/movieclaw-plugins/trakt-sync-v0.6.1/plugins/trakt-sync/README.md",
+            "sha256": "0672b9f7456836a60448dce6201d10c49102375d5ecd00ab792e59b37c59ffdb",
+            "size": 6995
+          },
+          "runtime": "process",
+          "sdk": "^1.0",
+          "requires": {
+            "playback.started": "^2.0",
+            "playback.progress": "^1.0",
+            "playback.stopped": "^1.1",
+            "playback.completed": "^1.1",
+            "plugin-data": "^1.0",
+            "plugin-routes": "^1.0",
+            "plugin-health": "^1.0",
+            "kernel/durable-events": "^1.0",
+            "playback.marked_played": "^1.0",
+            "playback.marked_unplayed": "^1.0",
+            "library.item.favorited": "^2.0",
+            "library.files.added": "^2.0"
+          },
+          "platforms": [
+            "any"
+          ],
+          "permissions": {
+            "operations": [
+              "library.list",
+              "library.items.get",
+              "playback.sync.catalog",
+              "playback.sync.import",
+              "members.show"
+            ],
+            "paths": [],
+            "network": true,
+            "callbacks": [],
+            "events": [
+              "playback.started",
+              "playback.progress",
+              "playback.stopped",
+              "playback.completed",
+              "playback.marked_played",
+              "playback.marked_unplayed",
+              "library.item.favorited"
+            ]
+          },
+          "web": true,
+          "dependencies": null,
+          "artifacts": [
+            {
+              "platform": "any",
+              "filename": "trakt-sync-0.6.1.mcplugin",
+              "url": "https://github.com/movieclaw/movieclaw-plugins/releases/download/trakt-sync-v0.6.1/trakt-sync-0.6.1.mcplugin",
+              "sha256": "fe65c923085d0b6a0b643cba8b3f321d37a136a1f04fd67cc92eab26cd4fbbf5",
+              "size": 153783
+            }
+          ]
+        },
         {
           "version": "0.5.3",
           "prerelease": false,
