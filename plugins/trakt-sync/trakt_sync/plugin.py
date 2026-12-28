@@ -80,7 +80,13 @@ async def apply(ctx: Context):
     client = TraktClient(client_id, client_secret, http)
     ops = await ctx.use(HOST_OPS).client(ctx)
     engine = Engine(
-        store, client, health, ctx.logger, enabled=settings.enabled, resolver=MetadataResolver(ops)
+        store,
+        client,
+        health,
+        ctx.logger,
+        enabled=settings.enabled,
+        resolver=MetadataResolver(ops),
+        catalog=lambda query: ops.call("playback.sync.catalog", query),
     )
 
     routes = ctx.use(PLUGIN_ROUTES)

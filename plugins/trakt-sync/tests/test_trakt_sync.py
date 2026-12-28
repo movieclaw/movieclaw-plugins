@@ -107,7 +107,7 @@ class TrackingTests(unittest.IsolatedAsyncioTestCase):
             ("completed", "done"),
             ("stopped", "stop"),
         ]:
-            await e.accept(kind, self.event, key, iso_time(self.now))
+            await e.accept(kind, {**self.event, "completed": True}, key, iso_time(self.now))
         await e.drain(0)
         await e.drain(0)
         self.assertEqual([r.url.path for r in self.requests], ["/scrobble/start", "/scrobble/stop"])
