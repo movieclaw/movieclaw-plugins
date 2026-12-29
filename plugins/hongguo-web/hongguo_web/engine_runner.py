@@ -35,7 +35,9 @@ from .media_meta import (
     infer_season_with_base,
     inject_tmdb_id_into_tvshow_nfo,
     normalize_match_title,
+    parse_show_and_season,
     pick_tmdb_tv_id,
+    read_tvshow_nfo_info,
     read_tvshow_nfo_tmdb_id,
     render_episode_nfo,
     render_tvshow_nfo,
@@ -51,6 +53,8 @@ ENGINE_CONFIG = ENGINE_DIR / "server" / "config" / "config.json"
 
 KEYSTORE_DATA_KEY = "engine_keystore"
 DOWNLOAD_DIR_DATA_KEY = "download_dir_override"
+DOWNLOAD_SERIES_INDEX_KEY = "downloaded_series_index"
+_LOCAL_DOWNLOADS_TTL_S = 15.0
 _NODE_MAJOR_RE = re.compile(r"^v?(\d+)\.")
 _RAW_EP_FILE_RE = re.compile(r"^第(\d+)集\.mp4$")
 _ORGANIZED_EP_RE = re.compile(r"S(\d{2})E(\d+)\.mp4$", re.IGNORECASE)
@@ -207,6 +211,9 @@ class EngineManager:
         self._task_sync_locks: dict[str, asyncio.Lock] = {}
         self._download_watchers: dict[str, asyncio.Task[None]] = {}
         self._tmdb_id_cache: dict[tuple[str, int | None], int | None] = {}
+        self._series_download_index: dict[str, dict[str, Any]] = {}
+        self._series_index_loaded: bool = False
+        self._local_downloads_cache: tuple[float, str, dict[str, Any]] | None = None
 
     @property
     def base_url(self) -> str:
@@ -609,6 +616,7 @@ class EngineManager:
             raise ValueError(err or "目标目录不可用")
 
         self._selected_download_dir = cleaned
+        self.invalidate_local_downloads_cache()
         if self._store is not None:
             await self._store.set(
                 DOWNLOAD_DIR_DATA_KEY,
@@ -618,6 +626,285 @@ class EngineManager:
                 },
             )
         return await self.list_download_dir_options()
+
+    def invalidate_local_downloads_cache(self) -> None:
+        self._local_downloads_cache = None
+
+    async def _load_series_download_index(self) -> dict[str, dict[str, Any]]:
+        if self._series_index_loaded:
+            return self._series_download_index
+        self._series_index_loaded = True
+        if self._store is None:
+            return self._series_download_index
+        saved = None
+        with contextlib.suppress(Exception):
+            saved = await self._store.get(DOWNLOAD_SERIES_INDEX_KEY)
+        if isinstance(saved, dict):
+            for sid, row in saved.items():
+                sid_s = str(sid or "").strip()
+                if not sid_s or not isinstance(row, dict):
+                    continue
+                show_dir = str(row.get("show_dir") or "").strip()
+                show_title = str(row.get("show_title") or "").strip()
+                try:
+                    season = max(1, int(row.get("season") or 1))
+                except (ValueError, TypeError):
+                    season = 1
+                if show_dir or show_title:
+                    self._series_download_index[sid_s] = {
+                        "show_dir": show_dir,
+                        "show_title": show_title,
+                        "season": season,
+                    }
+        return self._series_download_index
+
+    async def _record_series_download(self, meta: SeriesMetadata) -> None:
+        sid = str(meta.series_id or "").strip()
+        if not sid or sid == "unknown":
+            return
+        await self._load_series_download_index()
+        entry = {
+            "show_dir": meta.show_dir_name,
+            "show_title": meta.show_title,
+            "season": max(1, int(meta.season or 1)),
+        }
+        if self._series_download_index.get(sid) == entry:
+            return
+        self._series_download_index[sid] = entry
+        while len(self._series_download_index) > 500:
+            oldest = next(iter(self._series_download_index))
+            if oldest == sid:
+                break
+            self._series_download_index.pop(oldest, None)
+        if self._store is not None:
+            with contextlib.suppress(Exception):
+                await self._store.set(DOWNLOAD_SERIES_INDEX_KEY, dict(self._series_download_index))
+
+    async def scan_local_downloads(self, *, refresh: bool = False) -> dict[str, Any]:
+        """扫描当前生效下载目录（结合已持久化的剧集映射），返回本地已下载剧集与分季集数。"""
+        out_root, _ = await self.resolve_output_download_dir()
+        if out_root is None:
+            return {
+                "ok": True,
+                "root": "",
+                "total_shows": 0,
+                "total_episodes": 0,
+                "shows": [],
+                "series_map": {},
+            }
+
+        root_str = str(out_root)
+        now = time.monotonic()
+        if (
+            not refresh
+            and self._local_downloads_cache is not None
+            and self._local_downloads_cache[1] == root_str
+            and (now - self._local_downloads_cache[0]) < _LOCAL_DOWNLOADS_TTL_S
+        ):
+            return self._local_downloads_cache[2]
+
+        persisted = await self._load_series_download_index()
+        top_entries = await self._list_output_dir(out_root)
+
+        shows_by_key: dict[str, dict[str, Any]] = {}
+        dir_to_key: dict[str, str] = {}
+        nfo_series_hints: list[tuple[str, str, int | None]] = []
+
+        for dname in top_entries:
+            if not dname or dname.startswith("."):
+                continue
+            show_path = out_root / dname
+            entries = await self._list_output_dir(show_path)
+            if not entries:
+                continue
+
+            dir_base, dir_season, dir_year = split_show_dir_name(dname)
+            seasons_count: dict[int, int] = {}
+
+            for entry in entries:
+                m_s = _SEASON_DIR_RE.match(entry)
+                if not m_s:
+                    continue
+                raw_season = int(m_s.group(1))
+                if raw_season <= 0:
+                    continue
+                season_files = await self._list_output_dir(show_path / entry)
+                mp4_count = sum(
+                    1
+                    for fname in season_files
+                    if fname.lower().endswith(".mp4") and not fname.startswith(".")
+                )
+                if mp4_count <= 0:
+                    continue
+                effective_season = (
+                    dir_season
+                    if (dir_season is not None and dir_season > 1 and raw_season == 1)
+                    else raw_season
+                )
+                seasons_count[effective_season] = seasons_count.get(effective_season, 0) + mp4_count
+
+            # 兼容未开启媒体库元数据时的平铺目录（<剧名>/第N集.mp4）
+            if not seasons_count:
+                legacy_mp4 = sum(
+                    1
+                    for fname in entries
+                    if fname.lower().endswith(".mp4") and not fname.startswith(".")
+                )
+                if legacy_mp4 > 0:
+                    seasons_count[dir_season or 1] = legacy_mp4
+
+            if not seasons_count:
+                continue
+
+            nfo_info: dict[str, Any] = {
+                "titles": [],
+                "hongguo_ids": [],
+                "tmdb_id": None,
+                "year": None,
+            }
+            if "tvshow.nfo" in entries:
+                raw_nfo = await self._read_output_bytes((dname, "tvshow.nfo"))
+                if raw_nfo:
+                    nfo_info = read_tvshow_nfo_info(raw_nfo.decode("utf-8", errors="replace"))
+
+            show_title = (
+                (nfo_info["titles"][0] if nfo_info["titles"] else "")
+                or dir_base
+                or dname
+            ).strip()
+            show_base, _ = parse_show_and_season(show_title)
+            group_key = normalize_match_title(dir_base) or normalize_match_title(show_base) or dname
+            dir_to_key[dname] = group_key
+
+            record = shows_by_key.get(group_key)
+            if record is None:
+                record = {
+                    "show_dir": dname,
+                    "show_title": show_base or show_title,
+                    "year": dir_year or nfo_info["year"],
+                    "norm_titles": set(),
+                    "hongguo_ids": [],
+                    "seasons": {},
+                }
+                shows_by_key[group_key] = record
+            elif dir_season is None and record["show_dir"] != dname:
+                # 优先保留无季后缀的标准目录名
+                _, prev_season, _ = split_show_dir_name(record["show_dir"])
+                if prev_season is not None:
+                    record["show_dir"] = dname
+
+            if record["year"] is None and (dir_year or nfo_info["year"]):
+                record["year"] = dir_year or nfo_info["year"]
+
+            for s_num, cnt in seasons_count.items():
+                record["seasons"][s_num] = record["seasons"].get(s_num, 0) + cnt
+
+            for cand_title in (dir_base, show_title, show_base, *nfo_info["titles"]):
+                nt = normalize_match_title(cand_title)
+                if nt:
+                    record["norm_titles"].add(nt)
+                stripped, _ = parse_show_and_season(cand_title)
+                ns = normalize_match_title(stripped)
+                if ns:
+                    record["norm_titles"].add(ns)
+
+            for hgid in nfo_info["hongguo_ids"]:
+                if hgid not in record["hongguo_ids"]:
+                    record["hongguo_ids"].append(hgid)
+                nfo_series_hints.append((hgid, group_key, dir_season))
+
+        # 汇总标准化剧集清单与 series_id 精确映射（均以磁盘实际存在的 mp4 集数为准）
+        shows_list: list[dict[str, Any]] = []
+        key_to_show_out: dict[str, dict[str, Any]] = {}
+        total_episodes = 0
+
+        for group_key, rec in sorted(
+            shows_by_key.items(), key=lambda pair: (pair[1]["show_title"], pair[0])
+        ):
+            seasons_sorted = {
+                str(s): rec["seasons"][s] for s in sorted(rec["seasons"]) if rec["seasons"][s] > 0
+            }
+            show_total = sum(seasons_sorted.values())
+            if show_total <= 0:
+                continue
+            total_episodes += show_total
+            show_out = {
+                "show_dir": rec["show_dir"],
+                "show_title": rec["show_title"],
+                "year": rec["year"],
+                "norm_titles": sorted(rec["norm_titles"]),
+                "hongguo_ids": list(rec["hongguo_ids"]),
+                "seasons": seasons_sorted,
+                "season_count": len(seasons_sorted),
+                "total_episodes": show_total,
+            }
+            shows_list.append(show_out)
+            key_to_show_out[group_key] = show_out
+
+        series_map: dict[str, dict[str, Any]] = {}
+
+        def _bind_series(sid: str, show_out: dict[str, Any], season_num: int) -> None:
+            s_key = str(max(1, season_num))
+            ep_cnt = int(show_out["seasons"].get(s_key) or 0)
+            if ep_cnt <= 0:
+                return
+            series_map[sid] = {
+                "show_dir": show_out["show_dir"],
+                "show_title": show_out["show_title"],
+                "season": int(s_key),
+                "episodes": ep_cnt,
+                "seasons": show_out["seasons"],
+                "season_count": show_out["season_count"],
+                "total_episodes": show_out["total_episodes"],
+            }
+
+        # 1) tvshow.nfo 中声明的红果 series_id
+        for hgid, group_key, dir_season in nfo_series_hints:
+            show_out = key_to_show_out.get(group_key)
+            if show_out is None:
+                continue
+            persisted_row = persisted.get(hgid)
+            target_season = (
+                int(persisted_row["season"])
+                if isinstance(persisted_row, dict) and persisted_row.get("season")
+                else (dir_season or 1)
+            )
+            if str(target_season) not in show_out["seasons"] and len(show_out["seasons"]) == 1:
+                target_season = int(next(iter(show_out["seasons"])))
+            _bind_series(hgid, show_out, target_season)
+
+        # 2) 插件持久化的 series_id → (show_dir, season) 映射（覆盖多季后续季 & TMDB 覆写 NFO 场景）
+        for sid, row in persisted.items():
+            target_dir = str(row.get("show_dir") or "").strip()
+            target_title = str(row.get("show_title") or "").strip()
+            group_key = dir_to_key.get(target_dir)
+            if group_key is None and target_title:
+                norm_t = normalize_match_title(target_title)
+                if norm_t in key_to_show_out:
+                    group_key = norm_t
+                else:
+                    for k, show_out in key_to_show_out.items():
+                        if norm_t in show_out["norm_titles"]:
+                            group_key = k
+                            break
+            if group_key is None:
+                continue
+            show_out = key_to_show_out.get(group_key)
+            if show_out is None:
+                continue
+            season_num = max(1, int(row.get("season") or 1))
+            _bind_series(sid, show_out, season_num)
+
+        payload = {
+            "ok": True,
+            "root": root_str,
+            "total_shows": len(shows_list),
+            "total_episodes": total_episodes,
+            "shows": shows_list,
+            "series_map": series_map,
+        }
+        self._local_downloads_cache = (now, root_str, payload)
+        return payload
 
     async def _prepare_workspace_base(self) -> None:
         """初始化运行目录、缓存目录与默认私有下载目录（幂等）。"""
@@ -1423,6 +1710,7 @@ class EngineManager:
                 first_poster_sidecar = sidecar_name
 
         ep_numbers.sort()
+        self.invalidate_local_downloads_cache()
         return {
             "ok": True,
             "series_id": meta.series_id,
@@ -1625,6 +1913,7 @@ class EngineManager:
         if trigger_scan and touched_paths:
             scans = await self._trigger_library_scan(touched_paths)
 
+        self.invalidate_local_downloads_cache()
         return {
             "ok": True,
             "root": str(out_root),
@@ -1801,6 +2090,7 @@ class EngineManager:
             try:
                 dst_video = await self._copy_output_file(entry, (series_folder, entry.name))
                 self._mirrored_files.add(sig)
+                self.invalidate_local_downloads_cache()
                 if entry.resolve() != dst_video.resolve() and self.raw_download_dir is not None:
                     with contextlib.suppress(OSError, ValueError):
                         entry.resolve().relative_to(self.raw_download_dir.resolve())
@@ -1874,6 +2164,8 @@ class EngineManager:
                             await self._write_output_bytes(nfo_rel, ep_nfo_bytes)
                             await self._ensure_first_episode_poster_sidecar(task_id, meta, ep_idx)
                             synced.add(ep_idx)
+                            await self._record_series_download(meta)
+                            self.invalidate_local_downloads_cache()
                             # 清理暂存原始「第N集.mp4」，避免与整理后的 SxxEyy.mp4 重复入库
                             if src_entry.resolve() != dst_video.resolve():
                                 with contextlib.suppress(OSError):

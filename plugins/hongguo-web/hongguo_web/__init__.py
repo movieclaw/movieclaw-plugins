@@ -626,6 +626,16 @@ def build_routers(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @member.get(
+        "/download/local",
+        operation_id=f"plugins.{PLUGIN_ID}.download-local",
+        summary="查询本地下载目录中已下载的剧集与分季集数",
+    )
+    async def download_local(
+        refresh: bool = Query(default=False, description="是否绕过短暂缓存重新扫描下载目录"),
+    ) -> dict[str, Any]:
+        return await engine.scan_local_downloads(refresh=refresh)
+
     @member.post(
         "/download/task",
         operation_id=f"plugins.{PLUGIN_ID}.download-start",

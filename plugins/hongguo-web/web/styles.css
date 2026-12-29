@@ -574,6 +574,68 @@ html[data-theme="light"] .card .card-dl-btn:hover {
   background: var(--cta-bg);
   color: var(--cta-fg);
 }
+.card .card-dl-btn.is-downloaded {
+  background: rgba(12, 46, 26, 0.86);
+  color: #86efac;
+  border-color: rgba(74, 222, 128, 0.45);
+}
+.card .card-dl-btn.is-downloaded:hover {
+  background: rgba(20, 74, 42, 0.94);
+  color: #dcfce7;
+  border-color: rgba(74, 222, 128, 0.72);
+}
+.card .card-dl-btn.is-partial {
+  background: rgba(54, 38, 10, 0.86);
+  color: #fde68a;
+  border-color: rgba(245, 196, 81, 0.45);
+}
+.card .card-dl-btn.is-partial:hover {
+  background: rgba(84, 58, 14, 0.94);
+  color: #fef3c7;
+  border-color: rgba(245, 196, 81, 0.72);
+}
+html[data-theme="light"] .card .card-dl-btn.is-downloaded {
+  background: rgba(15, 76, 42, 0.9);
+  color: #ecfdf5;
+  border-color: rgba(134, 239, 172, 0.48);
+}
+html[data-theme="light"] .card .card-dl-btn.is-partial {
+  background: rgba(120, 72, 10, 0.9);
+  color: #fef3c7;
+  border-color: rgba(253, 230, 138, 0.48);
+}
+.ep-btn.is-downloaded,
+.mini-btn.lib-dl.is-downloaded {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 42%, transparent);
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+}
+.ep-btn.is-partial,
+.mini-btn.lib-dl.is-partial {
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 42%, transparent);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+}
+.dl-state-pill {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.45;
+  vertical-align: middle;
+}
+.dl-state-pill.is-done {
+  background: color-mix(in srgb, var(--ok) 18%, transparent);
+  color: var(--ok);
+}
+.dl-state-pill.is-partial {
+  background: color-mix(in srgb, var(--warn) 18%, transparent);
+  color: var(--warn);
+}
 .card .eps {
   position: absolute;
   right: 8px;
@@ -1197,13 +1259,20 @@ html[data-theme="light"] .modal-card {
 
 .lib-meta { min-width: 0; }
 .lib-name {
+  display: flex;
+  align-items: center;
+  gap: 2px;
   margin: 0 0 4px;
   font-size: var(--text-body);
   font-weight: 600;
   color: var(--fg);
+  min-width: 0;
+}
+.lib-name > span:first-child {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
 }
 .lib-prog { margin: 0; font-size: var(--text-sub); color: var(--fg-mute); }
 .lib-prog b { color: var(--fg); font-weight: 600; }
@@ -1559,7 +1628,7 @@ html[data-theme="light"] .modal-card {
   font-size: var(--text-sub);
   color: var(--fg-mute);
 }
-.dl-season-cur, .dl-season-run {
+.dl-season-cur, .dl-season-run, .dl-season-done, .dl-season-partial {
   flex-shrink: 0;
   padding: 1px 6px;
   border-radius: 999px;
@@ -1571,8 +1640,19 @@ html[data-theme="light"] .modal-card {
   color: var(--fg-dim);
 }
 .dl-season-run {
+  background: color-mix(in srgb, var(--info) 18%, transparent);
+  color: var(--info);
+}
+.dl-season-done {
   background: color-mix(in srgb, var(--ok) 18%, transparent);
   color: var(--ok);
+}
+.dl-season-partial {
+  background: color-mix(in srgb, var(--warn) 18%, transparent);
+  color: var(--warn);
+}
+.dl-season-row.is-downloaded:not(.checked) {
+  border-color: color-mix(in srgb, var(--ok) 26%, var(--line));
 }
 
 /* 单季选集范围 */

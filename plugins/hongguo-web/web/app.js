@@ -493,6 +493,228 @@
     }
   }
 
+  // ---------- 本地已下载剧集索引（按服务端下载目录实盘校验） ----------
+  const localDl = {
+    loaded: false,
+    loadedAt: 0,
+    root: '',
+    shows: [],
+    seriesMap: Object.create(null),
+    byNormTitle: new Map(),
+    inflight: null,
+  };
+
+  function normMatchTitle(s) {
+    return String(s || '').replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase();
+  }
+
+  function splitTitleSeason(rawTitle) {
+    const t = String(rawTitle || '').trim();
+    if (!t) return ['', 1];
+    const patterns = [
+      /[\s·:：\-]*第\s*(\d{1,2})\s*[季部]\s*$/,
+      /[\s·:：\-]*第\s*([一二两三四五六七八九十]{1,3})\s*[季部]\s*$/,
+      /[\s·:：\-]*(?:Season|S)\s*(\d{1,2})\s*$/i,
+      /\s*[（(]\s*(\d{1,2})\s*[)）]\s*$/,
+    ];
+    for (const re of patterns) {
+      const m = t.match(re);
+      if (!m) continue;
+      const num = parseCnOrNum(m[1]);
+      if (num >= 1 && num <= 99) {
+        const base = t.slice(0, m.index).replace(/[\s·:：\-_]+$/, '').trim();
+        if (base) return [base, num];
+      }
+    }
+    return [t, 1];
+  }
+
+  function ingestLocalDownloads(data) {
+    if (!data || !data.ok) return;
+    localDl.loaded = true;
+    localDl.loadedAt = Date.now();
+    localDl.root = String(data.root || '');
+    localDl.shows = Array.isArray(data.shows) ? data.shows : [];
+    localDl.seriesMap = (data.series_map && typeof data.series_map === 'object')
+      ? data.series_map
+      : Object.create(null);
+    const byNorm = new Map();
+    for (const show of localDl.shows) {
+      if (!show || !show.seasons) continue;
+      const keys = Array.isArray(show.norm_titles) ? show.norm_titles : [];
+      for (const k of keys) {
+        if (k && !byNorm.has(k)) byNorm.set(k, show);
+      }
+      const fallbackKey = normMatchTitle(show.show_title);
+      if (fallbackKey && !byNorm.has(fallbackKey)) byNorm.set(fallbackKey, show);
+    }
+    localDl.byNormTitle = byNorm;
+    refreshDownloadedUI();
+  }
+
+  async function loadLocalDownloads(refresh = false) {
+    if (!refresh && localDl.inflight) return localDl.inflight;
+    const p = api(refresh ? '/download/local?refresh=1' : '/download/local')
+      .then((data) => {
+        ingestLocalDownloads(data);
+        return data;
+      })
+      .catch(() => null)
+      .finally(() => {
+        if (localDl.inflight === p) localDl.inflight = null;
+      });
+    localDl.inflight = p;
+    return p;
+  }
+
+  function getDownloadedInfo(item) {
+    if (!item || !localDl.loaded) return null;
+    const sid = String(item.series_id || item.sid || '').trim();
+    const rawTitle = String(item.title || '').trim();
+    const totalEps = Number(item.episode_cnt || item.total) || 0;
+    const explicitSeason = Number(item.season) || 0;
+
+    let matchedShow = null;
+    let matchedSeason = 1;
+    let localEps = 0;
+
+    // 1) 优先按 series_id 精确命中（tvshow.nfo / 插件下载映射）
+    if (sid && Object.prototype.hasOwnProperty.call(localDl.seriesMap, sid)) {
+      const hit = localDl.seriesMap[sid];
+      if (hit && Number(hit.episodes) > 0) {
+        matchedShow = hit;
+        matchedSeason = Number(hit.season) || 1;
+        localEps = Number(hit.episodes) || 0;
+      }
+    }
+
+    // 2) 回退按规范剧名 + 季号匹配（覆盖 TMDB 覆写 NFO 与多季后续季）
+    if (!matchedShow && rawTitle) {
+      const [parsedBase, parsedSeason] = splitTitleSeason(rawTitle);
+      let targetSeason = parsedSeason > 1 ? parsedSeason : (explicitSeason > 0 ? explicitSeason : 1);
+      const candKeys = [
+        normMatchTitle(parsedBase),
+        normMatchTitle(item.base_title),
+        normMatchTitle(rawTitle),
+      ].filter(Boolean);
+      let show = null;
+      for (const k of candKeys) {
+        if (localDl.byNormTitle.has(k)) {
+          show = localDl.byNormTitle.get(k);
+          break;
+        }
+      }
+      // 兼容无「第/季」后缀的纯数字续季（如「剧名10」）
+      if (!show) {
+        const normRaw = normMatchTitle(rawTitle);
+        for (const [k, s] of localDl.byNormTitle.entries()) {
+          if (k && normRaw.length > k.length && normRaw.startsWith(k)) {
+            const tail = normRaw.slice(k.length);
+            if (/^\d{1,2}$/.test(tail)) {
+              const n = parseInt(tail, 10);
+              if (n >= 2 && n <= 99) {
+                show = s;
+                targetSeason = n;
+                break;
+              }
+            }
+          }
+        }
+      }
+      if (show && show.seasons) {
+        const cnt = Number(show.seasons[String(targetSeason)]) || 0;
+        if (cnt > 0) {
+          matchedShow = show;
+          matchedSeason = targetSeason;
+          localEps = cnt;
+        }
+      }
+    }
+
+    if (!matchedShow || localEps <= 0) return null;
+    const complete = totalEps > 0 ? localEps >= totalEps : localEps > 0;
+    return {
+      status: complete ? 'complete' : 'partial',
+      localEps,
+      totalEps,
+      season: matchedSeason,
+      showDir: String(matchedShow.show_dir || ''),
+      seasonCount: Number(matchedShow.season_count) || Object.keys(matchedShow.seasons || {}).length || 1,
+      totalShowEpisodes: Number(matchedShow.total_episodes) || localEps,
+    };
+  }
+
+  const DL_ARROW_SVG = '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">'
+    + '<path d="M12 4v11"/><path d="m7.5 11.5 4.5 4.5 4.5-4.5"/><path d="M5 19h14"/></svg>';
+  const DL_CHECK_SVG = '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">'
+    + '<path d="M5 12.5 10 17.5 19 7.5"/></svg>';
+
+  function cardDlPresentation(item) {
+    const info = getDownloadedInfo(item);
+    const name = (item && item.title) || '未命名';
+    if (!info) {
+      return {
+        state: 'none',
+        cls: 'card-dl-btn',
+        html: `${DL_ARROW_SVG}<span>下载</span>`,
+        title: '直接下载这部短剧',
+        aria: `下载《${name}》`,
+      };
+    }
+    const multiNote = info.seasonCount > 1
+      ? `，本地共 ${info.seasonCount} 季 ${info.totalShowEpisodes} 集`
+      : '';
+    if (info.status === 'complete') {
+      return {
+        state: 'complete',
+        cls: 'card-dl-btn is-downloaded',
+        html: `${DL_CHECK_SVG}<span>已下载</span>`,
+        title: `已下载（第 ${info.season} 季 ${info.localEps} 集${multiNote}），点击可查看或下载其他季`,
+        aria: `《${name}》已下载，点击管理下载`,
+      };
+    }
+    return {
+      state: 'partial',
+      cls: 'card-dl-btn is-partial',
+      html: `${DL_CHECK_SVG}<span>已下 ${info.localEps}/${info.totalEps}</span>`,
+      title: `已下载 ${info.localEps}/${info.totalEps} 集（第 ${info.season} 季${multiNote}），点击可补全或下载其他季`,
+      aria: `《${name}》已下载 ${info.localEps}/${info.totalEps} 集，点击管理下载`,
+    };
+  }
+
+  function refreshDownloadedUI() {
+    // 1) 更新当前浏览卡片上的「已下载 / 已下 X/Y」角标按钮
+    view.querySelectorAll('.card').forEach((card) => {
+      const sid = card.dataset.sid;
+      if (!sid) return;
+      const btn = card.querySelector('.card-dl-btn');
+      if (!btn) return;
+      const item = state.items.find((x) => String(x.series_id) === String(sid)) || {
+        series_id: sid,
+        title: card.querySelector('.title')?.textContent || '',
+      };
+      const pres = cardDlPresentation(item);
+      card.dataset.dlState = pres.state;
+      btn.className = pres.cls;
+      btn.title = pres.title;
+      btn.setAttribute('aria-label', pres.aria);
+      btn.innerHTML = pres.html;
+    });
+    // 2) 若历史/收藏弹层开着，同步刷新列表
+    if (typeof libModal !== 'undefined' && libModal && !libModal.hidden) {
+      renderLib();
+    }
+    // 3) 若下载弹层开着，同步刷新各季已下载标签与本季提示
+    if (typeof dlModal !== 'undefined' && dlModal && !dlModal.hidden) {
+      if (!dlCtx.loadingSeasons && dlCtx.seasons.length >= 2) renderDlSeasons();
+      if (!dlCtx.loadingEps && dlCtx.episodes.length) refreshDlSingleHint();
+    }
+    // 4) 若播放器开着，同步底部下载按钮状态
+    if (typeof playerEl !== 'undefined' && playerEl && !playerEl.hidden) {
+      syncDlBtn();
+    }
+  }
+
   // ---------- 渲染 ----------
   function cardTemplate(item) {
     const badge = (item.tags && item.tags[0])
@@ -502,13 +724,12 @@
     // 看过就标出进度：点开会自动续播到这一集（见 resolveStart），
     // 提前告知，免得用户以为又是从头开始。
     const seen = seenBadge(item.series_id);
-    const dlBtn = item.series_id
-      ? `<button class="card-dl-btn" type="button" data-sid="${esc(item.series_id)}" title="直接下载这部短剧" aria-label="下载《${esc(item.title || '未命名')}》">`
-        + '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">'
-        + '<path d="M12 4v11"/><path d="m7.5 11.5 4.5 4.5 4.5-4.5"/><path d="M5 19h14"/></svg>'
-        + '<span>下载</span></button>'
+    const dlPres = item.series_id ? cardDlPresentation(item) : null;
+    const dlBtn = dlPres
+      ? `<button class="${dlPres.cls}" type="button" data-sid="${esc(item.series_id)}" title="${esc(dlPres.title)}" aria-label="${esc(dlPres.aria)}">${dlPres.html}</button>`
       : '';
-    return `<article class="card" data-sid="${esc(item.series_id)}" data-vid="${esc(item.vid || '')}">
+    const dlStateAttr = dlPres ? ` data-dl-state="${dlPres.state}"` : '';
+    return `<article class="card" data-sid="${esc(item.series_id)}" data-vid="${esc(item.vid || '')}"${dlStateAttr}>
       <div class="poster">${coverImgHtml(item.cover, item.title)}${badge}${dlBtn}${eps}${seen}</div>
       <h3 class="title">${esc(item.title || '未命名')}</h3>
       <div class="tags">${esc(tags || (item.abstract ? String(item.abstract).slice(0, 20) : ''))}</div>
@@ -743,6 +964,9 @@
   async function loadTab(tab, refresh = false) {
     state.tab = tab;
     state.items = [];
+    if (refresh || !localDl.loaded) {
+      loadLocalDownloads(Boolean(refresh));
+    }
     document.querySelectorAll('.tab').forEach((b) => {
       b.classList.toggle('active', b.dataset.tab === tab);
     });
@@ -1973,7 +2197,27 @@
 
   /** 同步播放器内「下载」按钮：有剧集列表（连续剧）才显示，单集播放隐藏。 */
   function syncDlBtn() {
-    $('pDlBtn').hidden = !(ctx.seriesId && ctx.episodes.length);
+    const btn = $('pDlBtn');
+    const show = Boolean(ctx.seriesId && ctx.episodes.length);
+    btn.hidden = !show;
+    if (!show) return;
+    const dlInfo = getDownloadedInfo({
+      series_id: ctx.seriesId,
+      title: ctx.title,
+      episode_cnt: ctx.episodes.length,
+    });
+    btn.classList.toggle('is-downloaded', Boolean(dlInfo && dlInfo.status === 'complete'));
+    btn.classList.toggle('is-partial', Boolean(dlInfo && dlInfo.status === 'partial'));
+    if (!dlInfo) {
+      btn.textContent = '下载';
+      btn.title = '下载剧集到服务端';
+    } else if (dlInfo.status === 'complete') {
+      btn.textContent = '✓ 已下载';
+      btn.title = `本地已下载（第 ${dlInfo.season} 季共 ${dlInfo.localEps} 集），点击管理或下载其他季`;
+    } else {
+      btn.textContent = `已下 ${dlInfo.localEps}/${dlInfo.totalEps}`;
+      btn.title = `本地已下载 ${dlInfo.localEps}/${dlInfo.totalEps} 集，点击补全或下载其他季`;
+    }
   }
 
   /**
@@ -2057,6 +2301,7 @@
         body: JSON.stringify({ path: nextPath }),
       });
       renderDownloadDirs(data);
+      loadLocalDownloads(true);
       const shown = data.effective_path || nextPath || '插件私有目录';
       toast('下载目录已切换：' + shown, 3000);
     } catch (e) {
@@ -2221,17 +2466,34 @@
     if (isAllMode) {
       listBox.innerHTML = dlCtx.seasons.map((s) => {
         const running = isSeriesRunning(s.series_id);
+        const dlInfo = getDownloadedInfo({
+          series_id: s.series_id,
+          title: s.title,
+          episode_cnt: s.episode_cnt,
+          season: s.season,
+          base_title: dlCtx.baseTitle,
+        });
         const sTag = `第 ${s.season} 季`;
         const epText = s.episode_cnt ? `共 ${s.episode_cnt} 集` : '全集';
+        const localText = dlInfo
+          ? (dlInfo.status === 'complete'
+            ? ` · 本地已有 ${dlInfo.localEps} 集`
+            : ` · 本地已下 ${dlInfo.localEps}/${dlInfo.totalEps} 集`)
+          : '';
         const makerText = dlCtx.seasonAny && s.copyright ? ` · ${esc(s.copyright)}` : '';
         const curBadge = s.isCurrent ? '<span class="dl-season-cur">当前</span>' : '';
         const runBadge = running ? '<span class="dl-season-run">下载中</span>' : '';
-        return `<label class="dl-season-row${s.checked ? ' checked' : ''}${running ? ' is-running' : ''}">
+        const doneBadge = (!running && dlInfo)
+          ? (dlInfo.status === 'complete'
+            ? '<span class="dl-season-done">已下载</span>'
+            : `<span class="dl-season-partial">已下 ${dlInfo.localEps}/${dlInfo.totalEps}</span>`)
+          : '';
+        return `<label class="dl-season-row${s.checked ? ' checked' : ''}${running ? ' is-running' : ''}${dlInfo && dlInfo.status === 'complete' ? ' is-downloaded' : ''}">
           <input type="checkbox" class="dl-season-chk" data-sid="${esc(s.series_id)}" ${s.checked ? 'checked' : ''} ${running ? 'disabled' : ''}>
           <span class="dl-season-pill">${sTag}</span>
           <span class="dl-season-info">
-            <span class="dl-season-title">${esc(s.title || '未命名')}${curBadge}${runBadge}</span>
-            <span class="dl-season-meta">${epText}${makerText}</span>
+            <span class="dl-season-title">${esc(s.title || '未命名')}${curBadge}${doneBadge}${runBadge}</span>
+            <span class="dl-season-meta">${epText}${localText}${makerText}</span>
           </span>
         </label>`;
       }).join('');
@@ -2254,9 +2516,25 @@
     if (!summaryEl) return;
     const picked = dlCtx.seasons.filter((s) => s.checked && !isSeriesRunning(s.series_id));
     const eps = picked.reduce((acc, s) => acc + (Number(s.episode_cnt) || 0), 0);
-    summaryEl.textContent = picked.length
-      ? `已选 ${picked.length}/${dlCtx.seasons.length} 季` + (eps > 0 ? ` · 约 ${eps} 集` : '')
-      : '未选择任何季';
+    const doneCount = dlCtx.seasons.filter((s) => {
+      const info = getDownloadedInfo({
+        series_id: s.series_id,
+        title: s.title,
+        episode_cnt: s.episode_cnt,
+        season: s.season,
+        base_title: dlCtx.baseTitle,
+      });
+      return info && info.status === 'complete';
+    }).length;
+    const doneNote = doneCount > 0 ? ` · ${doneCount} 季已下载` : '';
+    if (picked.length) {
+      summaryEl.textContent = `已选 ${picked.length}/${dlCtx.seasons.length} 季`
+        + (eps > 0 ? ` · 约 ${eps} 集` : '') + doneNote;
+    } else if (doneCount === dlCtx.seasons.length && dlCtx.seasons.length > 0) {
+      summaryEl.textContent = `全部 ${doneCount} 季已下载`;
+    } else {
+      summaryEl.textContent = '未选择任何季' + doneNote;
+    }
   }
 
   function syncDlActionBtn() {
@@ -2356,6 +2634,19 @@
         row.season = n;
         usedNums.add(n);
       }
+      // 已经完整下载的季默认不重复勾选，避免误重下（仍可点「全选所有季」或手动勾选重新下载）
+      for (const row of unique) {
+        const info = getDownloadedInfo({
+          series_id: row.series_id,
+          title: row.title,
+          episode_cnt: row.episode_cnt,
+          season: row.season,
+          base_title: baseTitle,
+        });
+        if (info && info.status === 'complete') {
+          row.checked = false;
+        }
+      }
       dlCtx.seasons = unique;
       dlCtx.loadingSeasons = false;
       if (unique.length >= 2) {
@@ -2375,6 +2666,26 @@
     }
   }
 
+  function refreshDlSingleHint() {
+    if (!dlCtx.episodes.length) return;
+    const first = Number(dlCtx.episodes[0].index) || 1;
+    const last = Number(dlCtx.episodes[dlCtx.episodes.length - 1].index) || dlCtx.episodes.length;
+    const running = isSeriesRunning(dlCtx.seriesId);
+    const dlInfo = getDownloadedInfo({
+      series_id: dlCtx.seriesId,
+      title: dlCtx.title,
+      episode_cnt: dlCtx.episodes.length,
+    });
+    const localNote = dlInfo
+      ? (dlInfo.status === 'complete'
+        ? ` · 本地已下载 ${dlInfo.localEps} 集`
+        : ` · 本地已下 ${dlInfo.localEps}/${dlInfo.totalEps} 集`)
+      : '';
+    $('dlHint').textContent = running
+      ? `本季共 ${dlCtx.episodes.length} 集（已有任务下载中，可在下载进度查看，或勾选其他季下载）`
+      : `本季共 ${dlCtx.episodes.length} 集（第 ${first}–${last} 集）${localNote}`;
+  }
+
   function applyDlEpisodes(eps) {
     dlCtx.episodes = eps || [];
     dlCtx.loadingEps = false;
@@ -2392,10 +2703,7 @@
     $('dlEnd').value = last;
     $('dlEnd').min = first;
     $('dlEnd').max = last;
-    const running = isSeriesRunning(dlCtx.seriesId);
-    $('dlHint').textContent = running
-      ? `本季共 ${dlCtx.episodes.length} 集（已有任务下载中，可在下载进度查看，或勾选其他季下载）`
-      : `本季共 ${dlCtx.episodes.length} 集（第 ${first}–${last} 集）`;
+    refreshDlSingleHint();
     // 同步当前季的准确集数
     const curRow = dlCtx.seasons.find((s) => s.isCurrent);
     if (curRow) {
@@ -2439,6 +2747,9 @@
     dlModal.hidden = false;
     Perf.sweepSoon();
     loadDownloadDirs();
+    if (!localDl.loaded || Date.now() - localDl.loadedAt > 10000) {
+      loadLocalDownloads(false);
+    }
 
     // 1) 若已有剧集列表（来自播放器）直接应用，否则异步拉取 /episodes
     const epPromise = dlCtx.episodes.length
@@ -2652,6 +2963,7 @@
         + (t.failed.length > 0 ? '，失败 ' + t.failed.length + ' 集' : ''));
     }
     if (!dlProgModal.hidden) renderDlProg();
+    if (t.status !== 'failed') loadLocalDownloads(true);
   }
 
   /**
@@ -2971,13 +3283,25 @@
           const epNote = s.episode_cnt ? `共 ${s.episode_cnt} 集` : '';
           // 不限制作方时，把各条目自己的制作方标出来，避免误点同名但无关的剧
           const makerNote = seasonAny && s.copyright ? esc(s.copyright) : '';
+          const dlInfo = getDownloadedInfo({
+            series_id: s.series_id,
+            title: s.title,
+            episode_cnt: s.episode_cnt,
+            season: s.season,
+            base_title: (data && data.base_title) || '',
+          });
+          const dlBadge = dlInfo
+            ? (dlInfo.status === 'complete'
+              ? '<span class="dl-state-pill is-done">已下载</span>'
+              : `<span class="dl-state-pill is-partial">已下 ${dlInfo.localEps}/${dlInfo.totalEps} 集</span>`)
+            : '';
           const meta = [label, epNote, makerNote].filter(Boolean).join(' · ');
           return `<button class="season-item" data-sid="${esc(s.series_id)}" data-title="${esc(s.title)}"
             data-copyright="${esc(s.copyright || '')}"
             aria-label="播放《${esc(s.title)}》">
             ${posterBlockHtml(s.cover)}
             <div class="season-meta">
-              <h4>${esc(s.title || '未命名')}</h4>
+              <h4>${esc(s.title || '未命名')}${dlBadge}</h4>
               <p class="muted">${meta}</p>
             </div>
             <span class="season-play">▶</span>
@@ -3032,6 +3356,9 @@
       : '播放过的短剧会自动记在这里（不含播放时间），点「继续播放」接着看。';
     renderLib();
     libModal.hidden = false;
+    if (!localDl.loaded || Date.now() - localDl.loadedAt > 10000) {
+      loadLocalDownloads(false);
+    }
   }
 
   function renderLib() {
@@ -3046,6 +3373,27 @@
     box.innerHTML = list.map((it) => {
       const ep = Number(it.ep) || 0;
       const total = Number(it.total) || 0;
+      const dlInfo = getDownloadedInfo({
+        series_id: it.sid,
+        title: it.title,
+        episode_cnt: total,
+      });
+      const dlBadge = dlInfo
+        ? (dlInfo.status === 'complete'
+          ? '<span class="dl-state-pill is-done">已下载</span>'
+          : `<span class="dl-state-pill is-partial">已下 ${dlInfo.localEps}/${dlInfo.totalEps} 集</span>`)
+        : '';
+      const dlBtnCls = dlInfo
+        ? (dlInfo.status === 'complete' ? 'mini-btn lib-dl is-downloaded' : 'mini-btn lib-dl is-partial')
+        : 'mini-btn lib-dl';
+      const dlBtnText = dlInfo
+        ? (dlInfo.status === 'complete' ? '已下载' : '补下')
+        : '下载';
+      const dlBtnTitle = dlInfo
+        ? (dlInfo.status === 'complete'
+          ? `本地已下载（${dlInfo.localEps} 集），点击管理或下载其他季`
+          : `本地已下载 ${dlInfo.localEps}/${dlInfo.totalEps} 集，点击补全或下载其他季`)
+        : '下载剧集';
       // 收藏条目额外显示「已看至第几集」——收藏时会记下当时播到哪一集，
       // 这个信息对「回头找这部剧」很有用，不该被丢掉。
       const prog = libKind === 'fav'
@@ -3059,11 +3407,11 @@
       return `<article class="lib-item" data-sid="${esc(it.sid)}" data-ep="${ep}">
         ${posterBlockHtml(it.cover)}
         <div class="lib-meta">
-          <h4 class="lib-name">${esc(it.title || '未命名')}</h4>
+          <h4 class="lib-name"><span>${esc(it.title || '未命名')}</span>${dlBadge}</h4>
           <p class="lib-prog">${prog}</p>
         </div>
         <div class="lib-ops">
-          <button class="mini-btn lib-dl" type="button" data-sid="${esc(it.sid)}" title="下载剧集">下载</button>
+          <button class="${dlBtnCls}" type="button" data-sid="${esc(it.sid)}" title="${esc(dlBtnTitle)}">${dlBtnText}</button>
           <button class="mini-btn primary lib-play" data-sid="${esc(it.sid)}" data-ep="${ep}">继续播放</button>
           ${extra}
         </div>
@@ -3988,6 +4336,7 @@
   document.addEventListener('touchend', pullReset, { passive: true });
   document.addEventListener('touchcancel', pullReset, { passive: true });
 
+  loadLocalDownloads(false);
   loadTab('home', false);
   })();
 })();
