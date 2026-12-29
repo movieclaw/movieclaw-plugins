@@ -195,19 +195,58 @@ def pick_tmdb_tv_id(
 
 def read_tvshow_nfo_tmdb_id(nfo_xml: str) -> int | None:
     """从 tvshow.nfo 读取已声明的 TMDB ID（对齐 MovieClaw nfo._read_tmdb_id）。"""
+    return read_tvshow_nfo_info(nfo_xml)["tmdb_id"]
+
+
+def read_tvshow_nfo_info(nfo_xml: str) -> dict[str, Any]:
+    """从 tvshow.nfo 提取标题、红果 series_id、TMDB ID 与年份（解析失败返回空结构）。"""
+    empty: dict[str, Any] = {
+        "titles": [],
+        "hongguo_ids": [],
+        "tmdb_id": None,
+        "year": None,
+    }
     try:
         root = ET.fromstring(nfo_xml.lstrip("\ufeff").strip())
     except ET.ParseError:
-        return None
+        return empty
+
+    titles: list[str] = []
+    for tag in ("title", "showtitle", "originaltitle"):
+        val = (root.findtext(tag) or "").strip()
+        if val and val not in titles:
+            titles.append(val)
+
+    tmdb_id: int | None = None
+    hongguo_ids: list[str] = []
     for node in root.findall("uniqueid"):
-        if (node.get("type") or "").lower() == "tmdb":
-            raw = (node.text or "").strip()
-            if raw.isdigit() and int(raw) > 0:
-                return int(raw)
-    raw = (root.findtext("tmdbid") or "").strip()
-    if raw.isdigit() and int(raw) > 0:
-        return int(raw)
-    return None
+        uid_type = (node.get("type") or "").strip().lower()
+        raw = (node.text or "").strip()
+        if not raw:
+            continue
+        if uid_type == "tmdb" and tmdb_id is None and raw.isdigit() and int(raw) > 0:
+            tmdb_id = int(raw)
+        elif uid_type == "hongguo" and raw not in hongguo_ids:
+            hongguo_ids.append(raw)
+
+    if tmdb_id is None:
+        raw_tmdb = (root.findtext("tmdbid") or "").strip()
+        if raw_tmdb.isdigit() and int(raw_tmdb) > 0:
+            tmdb_id = int(raw_tmdb)
+
+    year: int | None = None
+    raw_year = (root.findtext("year") or "").strip()
+    if raw_year.isdigit():
+        y = int(raw_year)
+        if 1900 <= y <= 2100:
+            year = y
+
+    return {
+        "titles": titles,
+        "hongguo_ids": hongguo_ids,
+        "tmdb_id": tmdb_id,
+        "year": year,
+    }
 
 
 def inject_tmdb_id_into_tvshow_nfo(nfo_xml: str, tmdb_id: int) -> tuple[str, bool]:
