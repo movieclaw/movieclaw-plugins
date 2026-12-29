@@ -1,0 +1,15 @@
+[plugin]
+id = "qqbot-channel"
+title = "QQ 机器人"
+version = "0.2.0"
+entry = "qqbot_channel"
+runtime = "process"
+sdk = "^1.0"
+description = "用手机 QQ 扫码接入机器人，无需手填应用凭据。支持单聊 MovieClaw 助手和平台允许的主动文本通知。"
+
+[requires]
+"im-channels" = "^1.3"
+
+[permissions]
+operations = []
+network = true
