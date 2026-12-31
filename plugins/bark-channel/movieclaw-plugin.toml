@@ -1,0 +1,15 @@
+[plugin]
+id = "bark-channel"
+title = "Bark 通知"
+version = "1.0.0"
+entry = "bark_channel"
+runtime = "process"
+sdk = "^1.0"
+description = "在「设置 → IM 推送」绑定 Bark，使用官方或自建服务器接收 MovieClaw 通知。"
+
+[requires]
+"im-channels" = "^1.3"
+
+[permissions]
+operations = []
+network = true
